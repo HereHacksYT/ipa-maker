@@ -1,0 +1,8 @@
+Package: com.blokdunya.webapp
+Name: Blok Dünya
+Version: 1.0
+Architecture: iphoneos-arm64
+Description: Blok Dünya Web App
+Maintainer: OsmanBurda
+Author: OsmanBurda
+Section: Applications
