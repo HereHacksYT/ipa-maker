@@ -19,13 +19,31 @@ jobs:
       - name: Theos'u kur
         uses: Randomblock1/theos-action@v1
 
-      - name: Projeyi derle ve IPA paketle
+      - name: Paketi derle (.deb)
         run: |
           make clean
           make package FINALPACKAGE=1
+
+      - name: .deb dosyasını .ipa'ya dönüştür
+        run: |
+          # Oluşan .deb dosyasını bul
+          DEB_FILE=$(find packages -name "*.deb" | head -n 1)
+          echo "Bulunan deb: $DEB_FILE"
+
+          # .deb içeriğini geçici bir klasöre çıkar
+          mkdir -p extracted
+          dpkg-deb -x "$DEB_FILE" extracted
+
+          # Uygulama paketini bul ve Payload klasörüne kopyala
+          APP_PATH=$(find extracted -name "*.app" -type d | head -n 1)
+          echo "Bulunan uygulama: $APP_PATH"
+
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qry BlokDunya.ipa Payload
 
       - name: IPA'yı yükle
         uses: actions/upload-artifact@v4
         with:
           name: BlokDunya-ipa
-          path: packages/*.ipa
+          path: BlokDunya.ipa
