@@ -7,6 +7,6 @@ APPLICATION_NAME = BlokDunya
 
 BlokDunya_FILES = App/BlokDunyaApp.swift App/ContentView.swift
 BlokDunya_FRAMEWORKS = SwiftUI WebKit
-BlokDunya_SWIFT_VERSION = 5.0
+BlokDunya_SWIFT_VERSION = 5
 
 include $(THEOS_MAKE_PATH)/application.mk
