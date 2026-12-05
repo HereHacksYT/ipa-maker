@@ -1,0 +1,31 @@
+name: Build IPA (Linux)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Kodu çek
+        uses: actions/checkout@v4
+
+      - name: İkonu indir
+        run: |
+          mkdir -p Resources
+          curl -fsSL --retry 3 -o Resources/icon.png https://blok-dunya-oyna.onrender.com/icon-192.png || echo "İkon indirilemedi, devam ediliyor."
+
+      - name: Theos'u kur
+        uses: Randomblock1/theos-action@v1
+
+      - name: Projeyi derle ve IPA paketle
+        run: |
+          make clean
+          make package FINALPACKAGE=1
+
+      - name: IPA'yı yükle
+        uses: actions/upload-artifact@v4
+        with:
+          name: BlokDunya-ipa
+          path: packages/*.ipa
