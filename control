@@ -1,8 +1,9 @@
-Package: com.blokdunya.webapp
-Name: Blok Dünya
-Version: 1.0
+Package: com.osmanburda.osmanbrowser
+Name: OsmanBrowser
+Version: 1.0.0
 Architecture: iphoneos-arm64
-Description: Blok Dünya Web App
+Description: WKWebView tarayıcı + konsol + betik enjeksiyonu
 Maintainer: OsmanBurda
 Author: OsmanBurda
 Section: Applications
+Depends: firmware (>= 15.0)
