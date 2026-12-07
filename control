@@ -1,0 +1,9 @@
+Package: com.osmanburda.osmantransfer
+Name: OsmanTransfer
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Yerel Wi-Fi Dosya Transferi ve QR Kod
+Maintainer: OsmanBurda
+Author: OsmanBurda
+Section: Applications
+Depends: firmware (>= 15.0)
