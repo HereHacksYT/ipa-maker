@@ -1,21 +1,22 @@
 TARGET := iphone:clang:latest:15.0
 ARCHS = arm64 arm64e
-INSTALL_TARGET_PROCESSES = OsmanTransfer
+INSTALL_TARGET_PROCESSES = OsmanAudio
 
 include $(THEOS)/makefiles/common.mk
 
-APPLICATION_NAME = OsmanTransfer
+APPLICATION_NAME = OsmanAudio
 
-# Dosyaların OsmanTransfer klasöründe olduğunu belirtiyoruz:
-OsmanTransfer_FILES = OsmanTransfer/main.m \
-                      OsmanTransfer/AppDelegate.m \
-                      OsmanTransfer/ViewController.m
+OsmanAudio_FILES = OsmanAudio/main.m \
+                   OsmanAudio/AppDelegate.m \
+                   OsmanAudio/RootTabBarController.m \
+                   OsmanAudio/PlayerViewController.m \
+                   OsmanAudio/LibraryViewController.m \
+                   OsmanAudio/SettingsViewController.m \
+                   OsmanAudio/AboutViewController.m \
+                   OsmanAudio/AudioManager.m
 
-# Resources klasörünün (Info.plist ve ikonlar) yolunu belirtiyoruz:
-OsmanTransfer_RESOURCE_DIRS = OsmanTransfer/Resources
-
-OsmanTransfer_FRAMEWORKS = UIKit Foundation Network CoreImage CoreGraphics
-OsmanTransfer_CFLAGS = -fobjc-arc
-OsmanTransfer_INSTALL_PATH = /Applications
+OsmanAudio_FRAMEWORKS = UIKit Foundation AVFoundation
+OsmanAudio_CFLAGS = -fobjc-arc
+OsmanAudio_INSTALL_PATH = /Applications
 
 include $(THEOS_MAKE_PATH)/application.mk
