@@ -81,8 +81,7 @@
     // --- Üst kısım ---
     UIImageSymbolConfiguration *big = [UIImageSymbolConfiguration configurationWithPointSize:64 weight:UIImageSymbolWeightRegular];
     UIImageView *logo = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"waveform.circle.fill" withConfiguration:big]];
-    logo.contentMode = UIViewContentModeScaleAspectFit;
-    logo.setContentHuggingPriority(UILayoutPriorityRequired, UILayoutConstraintAxisHorizontal);
+    logo.contentMode = UIViewContentModeScaleAspectFit;[logo setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     UIStackView *logoRow = [[UIStackView alloc] initWithArrangedSubviews:@[logo, [[UIView alloc] init]]];
     logoRow.axis = UILayoutConstraintAxisHorizontal;
 
