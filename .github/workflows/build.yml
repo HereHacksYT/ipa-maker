@@ -43,7 +43,7 @@ jobs:
           cp -R "$APP_PATH" Payload/
           
           # IPA'yı oluştur
-          zip -qry OsmanBrowser.ipa Payload
+          zip -qry OsmanAudio.ipa Payload
 
       - name: IPA'yı yükle
         uses: actions/upload-artifact@v4
