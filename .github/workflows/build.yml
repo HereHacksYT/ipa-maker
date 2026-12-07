@@ -11,18 +11,13 @@ jobs:
       - name: Kodu çek
         uses: actions/checkout@v4
 
-      - name: İkonu indir
-        run: |
-          mkdir -p Resources
-          curl -fsSL --retry 3 -o Resources/icon.png https://blok-dunya-oyna.onrender.com/icon-192.png || echo "İkon indirilemedi, devam ediliyor."
-
       - name: Theos'u kur
         uses: Randomblock1/theos-action@v1
 
       - name: Paketi derle (.deb)
         run: |
           make clean
-          make package FINALPACKAGE=1
+          make package FINALPACKAGE=1 DEBUG=0
 
       - name: .deb dosyasını .ipa'ya dönüştür
         run: |
@@ -34,16 +29,24 @@ jobs:
           mkdir -p extracted
           dpkg-deb -x "$DEB_FILE" extracted
 
-          # Uygulama paketini bul ve Payload klasörüne kopyala
+          # Uygulama paketini bul
           APP_PATH=$(find extracted -name "*.app" -type d | head -n 1)
           echo "Bulunan uygulama: $APP_PATH"
 
+          # İkonları uygulama paketinin içine kopyala (Theos otomatik yapmadıysa diye garanti)
+          if [ -d "OsmanBrowser/Resources" ]; then
+            cp -R OsmanBrowser/Resources/*.png "$APP_PATH/" 2>/dev/null || true
+          fi
+
+          # Payload klasörünü oluştur ve .app'i içine kopyala
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
-          zip -qry BlokDunya.ipa Payload
+          
+          # IPA'yı oluştur
+          zip -qry OsmanBrowser.ipa Payload
 
       - name: IPA'yı yükle
         uses: actions/upload-artifact@v4
         with:
-          name: BlokDunya-ipa
-          path: BlokDunya.ipa
+          name: OsmanBrowser-ipa
+          path: OsmanBrowser.ipa
