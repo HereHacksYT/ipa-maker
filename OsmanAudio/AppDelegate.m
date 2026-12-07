@@ -32,10 +32,14 @@ NSString * const OAThemeColorIndexKey = @"OAThemeColorIndex";
     // Seçimi kaydet
     [[NSUserDefaults standardUserDefaults] setInteger:index forKey:OAThemeColorIndexKey];
     UIColor *color = [self themeColorAtIndex:index];
+    
     // Tüm pencerelerin genel tintColor'ını değiştir
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
     for (UIWindow *window in [UIApplication sharedApplication].windows) {
         window.tintColor = color;
     }
+#pragma clang diagnostic pop
 }
 
 #pragma mark - UIApplicationDelegate
