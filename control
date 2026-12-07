@@ -1,8 +1,8 @@
-Package: com.osmanburda.osmantransfer
-Name: OsmanTransfer
+Package: com.osmanburda.osmanaudio
+Name: OsmanAudio
 Version: 1.0.0
 Architecture: iphoneos-arm64
-Description: Yerel Wi-Fi Dosya Transferi ve QR Kod
+Description: Ses Kaydedici ve Çalar
 Maintainer: OsmanBurda
 Author: OsmanBurda
 Section: Applications
