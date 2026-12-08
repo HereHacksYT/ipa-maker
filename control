@@ -1,0 +1,9 @@
+Package: com.osmanburda.osmanbrowser
+Name: OsmanBrowser
+Version: 2.0.0
+Architecture: iphoneos-arm64
+Description: WKWebView tarayıcı + konsol + betik enjeksiyonu + geçmiş + reklam engelleyici
+Maintainer: OsmanBurda
+Author: OsmanBurda
+Section: Applications
+Depends: firmware (>= 15.0)
