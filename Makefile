@@ -1,25 +1,23 @@
 TARGET := iphone:clang:latest:15.0
 ARCHS = arm64 arm64e
-INSTALL_TARGET_PROCESSES = OsmanAudio
+INSTALL_TARGET_PROCESSES = OsmanCamera
 
 include $(THEOS)/makefiles/common.mk
 
-APPLICATION_NAME = OsmanAudio
+APPLICATION_NAME = OsmanCamera
 
-OsmanAudio_FILES = OsmanAudio/main.m \
-                   OsmanAudio/AppDelegate.m \
-                   OsmanAudio/RootTabBarController.m \
-                   OsmanAudio/PlayerViewController.m \
-                   OsmanAudio/LibraryViewController.m \
-                   OsmanAudio/SettingsViewController.m \
-                   OsmanAudio/AboutViewController.m \
-                   OsmanAudio/AudioManager.m
+OsmanCamera_FILES = OsmanCamera/main.m \
+                    OsmanCamera/AppDelegate.m \
+                    OsmanCamera/RootTabBarController.m \
+                    OsmanCamera/CameraViewController.m \
+                    OsmanCamera/SettingsViewController.m \
+                    OsmanCamera/AboutViewController.m \
+                    OsmanCamera/CameraManager.m
 
-# İŞTE EKSİK OLAN SATIR (Info.plist ve ikonları pakete kopyalar):
-OsmanAudio_RESOURCE_DIRS = OsmanAudio/Resources
+OsmanCamera_RESOURCE_DIRS = OsmanCamera/Resources
 
-OsmanAudio_FRAMEWORKS = UIKit Foundation AVFoundation
-OsmanAudio_CFLAGS = -fobjc-arc
-OsmanAudio_INSTALL_PATH = /Applications
+OsmanCamera_FRAMEWORKS = UIKit Foundation AVFoundation CoreImage CoreGraphics Photos
+OsmanCamera_CFLAGS = -fobjc-arc
+OsmanCamera_INSTALL_PATH = /Applications
 
 include $(THEOS_MAKE_PATH)/application.mk
