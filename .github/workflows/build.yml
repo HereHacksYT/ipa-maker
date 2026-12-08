@@ -43,10 +43,10 @@ jobs:
           cp -R "$APP_PATH" Payload/
           
           # IPA'yı oluştur
-          zip -qry OsmanAudio.ipa Payload
+          zip -qry OsmanCamera.ipa Payload
 
       - name: IPA'yı yükle
         uses: actions/upload-artifact@v4
         with:
-          name: OsmanAudio-ipa
-          path: OsmanAudio.ipa
+          name: OsmanCamera-ipa
+          path: OsmanCamera.ipa
