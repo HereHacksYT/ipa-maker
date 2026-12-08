@@ -6,10 +6,20 @@ include $(THEOS)/makefiles/common.mk
 
 APPLICATION_NAME = OsmanBrowser
 
-OsmanBrowser_FILES = main.m AppDelegate.m RootTabBarController.m \
-                     BrowserViewController.m SettingsViewController.m \
-                     ConsoleViewController.m HistoryManager.m \
-                     HistoryViewController.m AdBlocker.m
+# Dosyaların OsmanBrowser klasöründe olduğunu belirtiyoruz:
+OsmanBrowser_FILES = OsmanBrowser/main.m \
+                     OsmanBrowser/AppDelegate.m \
+                     OsmanBrowser/RootTabBarController.m \
+                     OsmanBrowser/BrowserViewController.m \
+                     OsmanBrowser/SettingsViewController.m \
+                     OsmanBrowser/ConsoleViewController.m \
+                     OsmanBrowser/HistoryManager.m \
+                     OsmanBrowser/HistoryViewController.m \
+                     OsmanBrowser/AdBlocker.m
+
+# Info.plist ve ikonların olduğu klasör (ÇOK ÖNEMLİ):
+OsmanBrowser_RESOURCE_DIRS = OsmanBrowser/Resources
+
 OsmanBrowser_FRAMEWORKS = UIKit Foundation WebKit
 OsmanBrowser_CFLAGS = -fobjc-arc
 OsmanBrowser_INSTALL_PATH = /Applications
