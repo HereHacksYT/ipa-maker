@@ -185,18 +185,21 @@ static CIImage *OCThermalGradientImage(void) {
     };
 
     switch ([AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo]) {
-        case AVAuthorizationStatusAuthorized:
+        case AVAuthorizationStatusAuthorized: {
             configure();
             break;
-        case AVAuthorizationStatusNotDetermined:
+        }
+        case AVAuthorizationStatusNotDetermined: {
             [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo completionHandler:^(BOOL granted) {
                 if (granted) configure();
                 else deny(@"Kamera izni verilmedi.");
             }];
             break;
-        default:
+        }
+        default: {
             deny(@"Kamera izni kapalı. Ayarlar > OsmanCamera > Kamera bölümünden izin ver.");
             break;
+        }
     }
 }
 
