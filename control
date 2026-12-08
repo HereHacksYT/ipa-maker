@@ -1,9 +1,0 @@
-Package: com.osmanburda.osmancamera
-Name: OsmanCamera
-Version: 1.0.0
-Architecture: iphoneos-arm64
-Description: Çok Modlu Kamera (Gece Görüşü, Termal, 14 Farklı Filtre)
-Maintainer: OsmanBurda
-Author: OsmanBurda
-Section: Applications
-Depends: firmware (>= 15.0)
