@@ -1,8 +1,8 @@
-Package: com.osmanburda.osmanaudio
-Name: OsmanAudio
+Package: com.osmanburda.osmancamera
+Name: OsmanCamera
 Version: 1.0.0
 Architecture: iphoneos-arm64
-Description: Ses Kaydedici ve Çalar
+Description: Çok Modlu Kamera (Gece Görüşü, Termal, 14 Farklı Filtre)
 Maintainer: OsmanBurda
 Author: OsmanBurda
 Section: Applications
