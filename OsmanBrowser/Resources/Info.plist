@@ -24,11 +24,15 @@
 	<true/>
 	<key>MinimumOSVersion</key>
 	<string>15.0</string>
+	
+	<!-- İnternet İzni -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	
+	<!-- Uygulama Ayarları -->
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -44,5 +48,48 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	
+	<!-- İkon Tanımları (SpringBoard'da ikonun görünmesi için) -->
+	<key>CFBundleIcons</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>icon-60</string>
+				<string>icon-60@2x</string>
+				<string>icon-60@3x</string>
+				<string>icon-small</string>
+				<string>icon-small@2x</string>
+				<string>icon-small@3x</string>
+				<string>icon-40</string>
+				<string>icon-40@2x</string>
+				<string>icon-40@3x</string>
+			</array>
+			<key>CFBundleIconName</key>
+			<string>AppIcon</string>
+		</dict>
+	</dict>
+	<key>CFBundleIcons~ipad</key>
+	<dict>
+		<key>CFBundlePrimaryIcon</key>
+		<dict>
+			<key>CFBundleIconFiles</key>
+			<array>
+				<string>icon-72</string>
+				<string>icon-76</string>
+				<string>icon-76@2x</string>
+				<string>icon-83.5@2x</string>
+				<string>icon-40</string>
+				<string>icon-40@2x</string>
+				<string>icon-40@3x</string>
+				<string>icon-small</string>
+				<string>icon-small@2x</string>
+				<string>icon-small@3x</string>
+			</array>
+			<key>CFBundleIconName</key>
+			<string>AppIcon</string>
+		</dict>
+	</dict>
 </dict>
 </plist>
