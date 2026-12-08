@@ -152,7 +152,8 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    self.runButton.backgroundColor = [UIApplication sharedApplication].keyWindow.tintColor ?: self.view.tintColor;
+    // DÜZELTİLEN SATIR: [UIApplication sharedApplication].keyWindow yerine self.view.window kullanıldı.
+    self.runButton.backgroundColor = self.view.window.tintColor ?: self.view.tintColor;
     [self.tableView reloadData];
 }
 
