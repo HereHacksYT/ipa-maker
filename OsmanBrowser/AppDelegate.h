@@ -1,6 +1,6 @@
 #import <UIKit/UIKit.h>
 
-// Ayarlarda (geçmiş / hesap / reklam engelleyici) bir değişiklik olduğunda gönderilir
+// Ayarlarda bir değişiklik olduğunda gönderilir (userInfo[@"key"] = değişen ayar anahtarı)
 extern NSString * const OsmanSettingsDidChangeNotification;
 
 @interface AppDelegate : UIResponder <UIApplicationDelegate>

@@ -1,9 +1,27 @@
 #import "SettingsViewController.h"
 #import "AppDelegate.h"
 #import "HistoryManager.h"
+#import "LocalServer.h"
+#import "RootTabBarController.h"
+#import "UIStyle.h"
 #import <WebKit/WebKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
-@interface SettingsViewController () <UITextFieldDelegate>
+// Bölüm numaraları
+typedef NS_ENUM(NSInteger, SettingsSection) {
+    SettingsSectionAppearance = 0,
+    SettingsSectionSearch,
+    SettingsSectionBrowser,
+    SettingsSectionPrivacy,
+    SettingsSectionServer,
+    SettingsSectionAbout,
+    SettingsSectionDeveloper,
+    SettingsSectionCount
+};
+
+static const NSInteger kPortFieldTag = 99;
+
+@interface SettingsViewController () <UITextFieldDelegate, UIDocumentPickerDelegate>
 
 @property (nonatomic, strong) NSArray<NSDictionary *> *presetColors;
 @property (nonatomic, strong) NSArray<NSString *> *searchEngines;
@@ -23,17 +41,24 @@
     self.title = @"Ayarlar";
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
 
-    // Hazır 5 tema rengi tanımı
+    // Hazır tema renkleri
     self.presetColors = @[
         @{@"name": @"Mavi",    @"hex": @"#007AFF"},
         @{@"name": @"Kırmızı", @"hex": @"#FF3B30"},
         @{@"name": @"Yeşil",   @"hex": @"#34C759"},
         @{@"name": @"Mor",     @"hex": @"#AF52DE"},
-        @{@"name": @"Turuncu", @"hex": @"#FF9500"}
+        @{@"name": @"Turuncu", @"hex": @"#FF9500"},
+        @{@"name": @"Gümüş",   @"hex": @"#C7C7CC"}
     ];
 
     // Desteklenen arama motorları
     self.searchEngines = @[@"Google", @"DuckDuckGo", @"Bing"];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // Sunucu durumu / IP adresi değişmiş olabilir
+    [self.tableView reloadData];
 }
 
 - (UIColor *)currentAccentColor {
@@ -53,40 +78,55 @@
     [[NSNotificationCenter defaultCenter] postNotificationName:@"OsmanBrowserAccentColorDidChange" object:nil];
 }
 
-#pragma mark - UITableViewDataSource
+- (void)postSettingsChangeForKey:(NSString *)key {
+    [[NSNotificationCenter defaultCenter] postNotificationName:OsmanSettingsDidChangeNotification
+                                                        object:nil
+                                                      userInfo:@{@"key": key}];
+}
+
+#pragma mark - Tablo yapısı
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 5;
+    return SettingsSectionCount;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
-        case 0: return @"Görünüm";
-        case 1: return @"Arama Motoru";
-        case 2: return @"Gizlilik ve Hesap";
-        case 3: return @"Hakkında";
-        case 4: return @"Geliştirici";
+        case SettingsSectionAppearance: return @"Görünüm";
+        case SettingsSectionSearch:     return @"Arama Motoru";
+        case SettingsSectionBrowser:    return @"Tarayıcı";
+        case SettingsSectionPrivacy:    return @"Gizlilik ve Hesap";
+        case SettingsSectionServer:     return @"Yerel Sunucu";
+        case SettingsSectionAbout:      return @"Hakkında";
+        case SettingsSectionDeveloper:  return @"Geliştirici";
         default: return nil;
     }
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0) {
-        return @"Tema rengini R, G, B değerleriyle (0–255) ayarla. Örnek: 0,255,0 yeşildir. Slider'ları kaydırabilir ya da değeri yazıp Bitti'ye basabilirsin (#00FF00 da olur).";
+    switch (section) {
+        case SettingsSectionAppearance:
+            return @"Arayüz stilini seç. OsmanBrowser logoya uygun siyah/gümüş görünümdür. Tema rengini R, G, B değerleriyle (0–255) ayarla; örnek: 0,255,0 yeşildir (#00FF00 da olur).";
+        case SettingsSectionBrowser:
+            return @"Ekranı Açık Tut açıkken uygulama öndeyken telefon kendiliğinden kararmaz. Varsayılan tarayıcı seçeneği Ayarlar'da görünmüyorsa kurulum yöntemin bu yetkiye izin vermiyordur (TrollStore veya jailbreak gerekir).";
+        case SettingsSectionPrivacy:
+            return @"Google Hesabını Kaydet açıkken giriş yaptığın oturumlar uygulama kapansa da korunur. Kapalıyken gizli oturum kullanılır. Şifreler uygulama tarafından okunmaz veya saklanmaz. Gizli sekmeler her zaman geçmişe yazılmaz.";
+        case SettingsSectionServer:
+            return @"Dosyalar Dosyalar › OsmanBrowser › Sites klasöründen sunulur; index.html varsa otomatik açılır. iOS uygulama arka plandayken sunucuyu durdurur, yani yalnızca uygulama açıkken çalışır.";
+        default:
+            return nil;
     }
-    if (section == 2) {
-        return @"Google Hesabını Kaydet açıkken giriş yaptığın oturumlar uygulama kapansa da korunur. Kapalıyken gizli oturum kullanılır ve hiçbir şey saklanmaz. Şifreler uygulama tarafından okunmaz veya saklanmaz; oturum çerezleri tarayıcı motorunda tutulur.";
-    }
-    return nil;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case 0: return 4; // Başlık, hazır renkler, RGB sliderları, RGB yazı alanı
-        case 1: return 1; // Arama motoru UISegmentedControl satırı
-        case 2: return 5; // 3 anahtar + Geçmişi Temizle + Oturum Verilerini Sil
-        case 3: return 3; // Uygulama, Yapımcı, Sürüm
-        case 4: return 1; // JIT Gerekmez
+        case SettingsSectionAppearance: return 5; // başlık, hazır renkler, RGB sliderları, RGB yazı alanı, arayüz stili
+        case SettingsSectionSearch:     return 1;
+        case SettingsSectionBrowser:    return 2; // ekranı açık tut, varsayılan tarayıcı
+        case SettingsSectionPrivacy:    return 5; // 3 anahtar + geçmişi temizle + oturum verilerini sil
+        case SettingsSectionServer:     return 5; // anahtar, adres, port, dosya ekle, klasörü aç
+        case SettingsSectionAbout:      return 3;
+        case SettingsSectionDeveloper:  return 1;
         default: return 0;
     }
 }
@@ -94,113 +134,171 @@
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UIColor *accent = [self currentAccentColor];
 
-    // BÖLÜM 0: Görünüm
-    if (indexPath.section == 0) {
-        if (indexPath.row == 0) {
-            UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            cell.textLabel.text = @"Tema Rengi — by OsmanBurda";
-            cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
-            cell.textLabel.textColor = accent;
+    switch (indexPath.section) {
+        case SettingsSectionAppearance:
+            switch (indexPath.row) {
+                case 0: {
+                    UITableViewCell *cell = [self plainCell];
+                    cell.textLabel.text = @"Tema Rengi — by OsmanBurda";
+                    cell.textLabel.font = [UIFont boldSystemFontOfSize:16];
+                    cell.textLabel.textColor = accent;
+                    return cell;
+                }
+                case 1: return [self presetColorsCell];
+                case 2: return [self rgbSlidersCell];
+                case 3: return [self rgbTextFieldCell];
+                default: return [self uiStyleCell];
+            }
+
+        case SettingsSectionSearch:
+            return [self searchEngineCell];
+
+        case SettingsSectionBrowser:
+            if (indexPath.row == 0) {
+                return [self switchCellWithTitle:@"Ekranı Açık Tut"
+                                        subtitle:@"Açıkken telefon kendiliğinden kararmaz"
+                                             key:@"keepScreenOn"
+                                             tag:3
+                                          accent:accent];
+            } else {
+                UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+                cell.textLabel.text = @"Varsayılan Tarayıcı Yap";
+                cell.textLabel.textColor = accent;
+                cell.detailTextLabel.text = @"Ayarlar › OsmanBrowser › Varsayılan Tarayıcı Uygulaması";
+                cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+                cell.detailTextLabel.numberOfLines = 0;
+                return cell;
+            }
+
+        case SettingsSectionPrivacy:
+            if (indexPath.row == 0) {
+                return [self switchCellWithTitle:@"Geçmişi Kaydet"
+                                        subtitle:@"Ziyaret edilen sayfalar Geçmiş sekmesinde listelenir"
+                                             key:@"historyEnabled" tag:0 accent:accent];
+            } else if (indexPath.row == 1) {
+                return [self switchCellWithTitle:@"Google Hesabını Kaydet"
+                                        subtitle:@"Açıkken oturumun uygulama kapansa da korunur"
+                                             key:@"saveGoogleAccount" tag:1 accent:accent];
+            } else if (indexPath.row == 2) {
+                return [self switchCellWithTitle:@"Reklam Engelleyici"
+                                        subtitle:@"Bilinen reklam ve izleyici adreslerini engeller"
+                                             key:@"adBlockEnabled" tag:2 accent:accent];
+            } else {
+                UITableViewCell *cell = [self plainCell];
+                cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+                cell.textLabel.textColor = [UIColor systemRedColor];
+                cell.textLabel.text = (indexPath.row == 3) ? @"Geçmişi Temizle" : @"Oturum Verilerini Sil (Çerez, Önbellek)";
+                return cell;
+            }
+
+        case SettingsSectionServer:
+            return [self serverCellForRow:indexPath.row accent:accent];
+
+        case SettingsSectionAbout: {
+            UITableViewCell *cell = [self plainCell];
+            if (indexPath.row == 0) {
+                cell.textLabel.text = @"Uygulama: OsmanBrowser";
+            } else if (indexPath.row == 1) {
+                cell.textLabel.text = @"Yapımcı: OsmanBurda";
+                cell.textLabel.font = [UIFont boldSystemFontOfSize:17];
+                cell.textLabel.textColor = accent;
+            } else {
+                cell.textLabel.text = @"Sürüm: 3.0.0";
+            }
             return cell;
-        } else if (indexPath.row == 1) {
-            return [self presetColorsCell];
-        } else if (indexPath.row == 2) {
-            return [self rgbSlidersCell];
-        } else {
-            return [self rgbTextFieldCell];
         }
-    }
 
-    // BÖLÜM 1: Arama Motoru
-    if (indexPath.section == 1) {
-        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-
-        UISegmentedControl *engineControl = [[UISegmentedControl alloc] initWithItems:self.searchEngines];
-        engineControl.translatesAutoresizingMaskIntoConstraints = NO;
-
-        NSString *currentEngine = [[NSUserDefaults standardUserDefaults] stringForKey:@"searchEngine"];
-        NSInteger selectedIdx = [self.searchEngines indexOfObject:currentEngine];
-        engineControl.selectedSegmentIndex = (selectedIdx != NSNotFound) ? selectedIdx : 0;
-
-        [engineControl addTarget:self action:@selector(searchEngineChanged:) forControlEvents:UIControlEventValueChanged];
-        [cell.contentView addSubview:engineControl];
-
-        [NSLayoutConstraint activateConstraints:@[
-            [engineControl.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:10],
-            [engineControl.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-10],
-            [engineControl.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
-            [engineControl.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16]
-        ]];
-
-        return cell;
-    }
-
-    // BÖLÜM 2: Gizlilik ve Hesap
-    if (indexPath.section == 2) {
-        if (indexPath.row <= 2) {
-            NSArray<NSString *> *titles = @[@"Geçmişi Kaydet", @"Google Hesabını Kaydet", @"Reklam Engelleyici"];
-            NSArray<NSString *> *subtitles = @[
-                @"Ziyaret edilen sayfalar Geçmiş sekmesinde listelenir",
-                @"Açıkken oturumun uygulama kapansa da korunur",
-                @"Bilinen reklam ve izleyici adreslerini engeller"
-            ];
-            NSArray<NSString *> *keys = @[@"historyEnabled", @"saveGoogleAccount", @"adBlockEnabled"];
-
+        default: {
             UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            cell.textLabel.text = titles[indexPath.row];
-            cell.detailTextLabel.text = subtitles[indexPath.row];
-            cell.detailTextLabel.numberOfLines = 0;
+            cell.textLabel.text = @"JIT Gerekmez";
+            cell.detailTextLabel.text = @"WKWebView kendi sürecinde çalışır";
             cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-
-            UISwitch *toggle = [[UISwitch alloc] init];
-            toggle.tag = indexPath.row;
-            toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:keys[indexPath.row]];
-            toggle.onTintColor = accent;
-            [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = toggle;
             return cell;
         }
-
-        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.textLabel.textColor = [UIColor systemRedColor];
-        cell.textLabel.text = (indexPath.row == 3) ? @"Geçmişi Temizle" : @"Oturum Verilerini Sil (Çerez, Önbellek)";
-        return cell;
     }
+}
 
-    // BÖLÜM 3: Hakkında
-    if (indexPath.section == 3) {
-        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+#pragma mark - Hücre üreticileri
 
-        if (indexPath.row == 0) {
-            cell.textLabel.text = @"Uygulama: OsmanBrowser";
-        } else if (indexPath.row == 1) {
-            cell.textLabel.text = @"Yapımcı: OsmanBurda";
-            cell.textLabel.font = [UIFont boldSystemFontOfSize:17];
-            cell.textLabel.textColor = accent;
-        } else {
-            cell.textLabel.text = @"Sürüm: 2.0.0";
-        }
-        return cell;
-    }
-
-    // BÖLÜM 4: Geliştirici
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+- (UITableViewCell *)plainCell {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    cell.textLabel.text = @"JIT Gerekmez";
-    cell.detailTextLabel.text = @"WKWebView kendi sürecinde çalışır";
-    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
     return cell;
 }
 
-#pragma mark - Hücre Üreticileri (Görünüm)
+- (UITableViewCell *)switchCellWithTitle:(NSString *)title
+                                subtitle:(NSString *)subtitle
+                                     key:(NSString *)key
+                                     tag:(NSInteger)tag
+                                  accent:(UIColor *)accent {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    cell.textLabel.text = title;
+    cell.detailTextLabel.text = subtitle;
+    cell.detailTextLabel.numberOfLines = 0;
+    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+
+    UISwitch *toggle = [[UISwitch alloc] init];
+    toggle.tag = tag;
+    toggle.on = [[NSUserDefaults standardUserDefaults] boolForKey:key];
+    toggle.onTintColor = accent;
+    [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+    cell.accessoryView = toggle;
+    return cell;
+}
+
+- (UITableViewCell *)searchEngineCell {
+    UITableViewCell *cell = [self plainCell];
+
+    UISegmentedControl *engineControl = [[UISegmentedControl alloc] initWithItems:self.searchEngines];
+    engineControl.translatesAutoresizingMaskIntoConstraints = NO;
+
+    NSString *currentEngine = [[NSUserDefaults standardUserDefaults] stringForKey:@"searchEngine"];
+    NSInteger selectedIdx = [self.searchEngines indexOfObject:currentEngine];
+    engineControl.selectedSegmentIndex = (selectedIdx != NSNotFound) ? selectedIdx : 0;
+
+    [engineControl addTarget:self action:@selector(searchEngineChanged:) forControlEvents:UIControlEventValueChanged];
+    [cell.contentView addSubview:engineControl];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [engineControl.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:10],
+        [engineControl.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-10],
+        [engineControl.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
+        [engineControl.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16]
+    ]];
+    return cell;
+}
+
+- (UITableViewCell *)uiStyleCell {
+    UITableViewCell *cell = [self plainCell];
+
+    UILabel *label = [[UILabel alloc] init];
+    label.translatesAutoresizingMaskIntoConstraints = NO;
+    label.text = @"Arayüz Stili";
+    label.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    label.textColor = [UIColor secondaryLabelColor];
+    [cell.contentView addSubview:label];
+
+    UISegmentedControl *control = [[UISegmentedControl alloc] initWithItems:@[@"OsmanBrowser", @"Klasik", @"Safari"]];
+    control.translatesAutoresizingMaskIntoConstraints = NO;
+    control.selectedSegmentIndex = (NSInteger)[OsmanStyle current];
+    [control addTarget:self action:@selector(uiStyleChanged:) forControlEvents:UIControlEventValueChanged];
+    [cell.contentView addSubview:control];
+
+    [NSLayoutConstraint activateConstraints:@[
+        [label.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:10],
+        [label.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
+        [control.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:8],
+        [control.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-10],
+        [control.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
+        [control.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16]
+    ]];
+    return cell;
+}
 
 - (UITableViewCell *)presetColorsCell {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    UITableViewCell *cell = [self plainCell];
 
     UIStackView *stack = [[UIStackView alloc] init];
     stack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -211,14 +309,13 @@
 
     NSString *savedHex = [[NSUserDefaults standardUserDefaults] stringForKey:@"accentColorHex"];
 
-    for (NSInteger i = 0; i < self.presetColors.count; i++) {
+    for (NSInteger i = 0; i < (NSInteger)self.presetColors.count; i++) {
         NSDictionary *item = self.presetColors[i];
         NSString *hex = item[@"hex"];
-        UIColor *btnColor = [AppDelegate colorFromHexString:hex];
 
         UIButton *colorBtn = [UIButton buttonWithType:UIButtonTypeCustom];
         colorBtn.translatesAutoresizingMaskIntoConstraints = NO;
-        colorBtn.backgroundColor = btnColor;
+        colorBtn.backgroundColor = [AppDelegate colorFromHexString:hex];
         colorBtn.layer.cornerRadius = 18.0;
         colorBtn.tag = i;
         colorBtn.accessibilityLabel = item[@"name"];
@@ -242,16 +339,14 @@
     [NSLayoutConstraint activateConstraints:@[
         [stack.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:12],
         [stack.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-12],
-        [stack.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:24],
-        [stack.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-24]
+        [stack.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:20],
+        [stack.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-20]
     ]];
-
     return cell;
 }
 
 - (UITableViewCell *)rgbSlidersCell {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    UITableViewCell *cell = [self plainCell];
 
     NSInteger r = 0, g = 0, b = 0;
     [self loadCurrentRGBRed:&r green:&g blue:&b];
@@ -322,13 +417,11 @@
         [column.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:20],
         [column.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-20]
     ]];
-
     return cell;
 }
 
 - (UITableViewCell *)rgbTextFieldCell {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    UITableViewCell *cell = [self plainCell];
 
     NSInteger r = 0, g = 0, b = 0;
     [self loadCurrentRGBRed:&r green:&g blue:&b];
@@ -353,11 +446,72 @@
         [field.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:20],
         [field.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-20]
     ]];
-
     return cell;
 }
 
-#pragma mark - RGB Girişi
+- (UITableViewCell *)serverCellForRow:(NSInteger)row accent:(UIColor *)accent {
+    LocalServer *server = [LocalServer shared];
+
+    if (row == 0) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        cell.textLabel.text = @"Sunucuyu Çalıştır";
+        cell.detailTextLabel.text = @"index.html gibi dosyaları yerel ağda sun";
+        cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+        cell.detailTextLabel.numberOfLines = 0;
+
+        UISwitch *toggle = [[UISwitch alloc] init];
+        toggle.on = server.running;
+        toggle.onTintColor = accent;
+        [toggle addTarget:self action:@selector(serverSwitchChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        return cell;
+    }
+
+    if (row == 1) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+        cell.textLabel.text = @"Adres";
+        cell.detailTextLabel.textColor = accent;
+        cell.detailTextLabel.numberOfLines = 0;
+        if (server.running) {
+            NSString *network = [server networkAddressString];
+            cell.detailTextLabel.text = network
+                ? [NSString stringWithFormat:@"%@\n(Bu cihazda: %@)", network, [server loopbackAddressString]]
+                : [NSString stringWithFormat:@"Wi-Fi bağlantısı yok\n(Bu cihazda: %@)", [server loopbackAddressString]];
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        } else {
+            cell.detailTextLabel.text = @"Sunucu kapalı";
+            cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        }
+        return cell;
+    }
+
+    if (row == 2) {
+        UITableViewCell *cell = [self plainCell];
+        cell.textLabel.text = @"Port";
+
+        NSInteger port = [[NSUserDefaults standardUserDefaults] integerForKey:@"localServerPort"];
+        UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, 90, 30)];
+        field.tag = kPortFieldTag;
+        field.text = [NSString stringWithFormat:@"%ld", (long)port];
+        field.textAlignment = NSTextAlignmentRight;
+        field.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
+        field.returnKeyType = UIReturnKeyDone;
+        field.font = [UIFont monospacedSystemFontOfSize:16 weight:UIFontWeightRegular];
+        field.delegate = self;
+        cell.accessoryView = field;
+        return cell;
+    }
+
+    UITableViewCell *cell = [self plainCell];
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    cell.textLabel.textColor = accent;
+    cell.textLabel.text = (row == 3) ? @"Dosya / Klasör Ekle" : @"Dosyalar'da Aç (Sites, Downloads)";
+    return cell;
+}
+
+#pragma mark - Metin alanları
 
 // "0,255,0" veya "#00FF00" biçimini çözer
 - (BOOL)parseColorInput:(NSString *)input red:(NSInteger *)r green:(NSInteger *)g blue:(NSInteger *)b {
@@ -402,6 +556,11 @@
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     [textField resignFirstResponder];
 
+    // Port alanı: textFieldDidEndEditing: devralır
+    if (textField.tag == kPortFieldTag) {
+        return YES;
+    }
+
     NSInteger r = 0, g = 0, b = 0;
     if ([self parseColorInput:textField.text red:&r green:&g blue:&b]) {
         [self saveAccentRed:r green:g blue:b];
@@ -411,6 +570,31 @@
         [self showMessage:@"Geçersiz Değer" text:@"0 ile 255 arasında üç sayı gir. Örnek: 0,255,0 ya da #00FF00"];
     }
     return YES;
+}
+
+- (void)textFieldDidEndEditing:(UITextField *)textField {
+    if (textField.tag != kPortFieldTag) return;
+
+    NSInteger port = [textField.text integerValue];
+    if (port < 1024 || port > 65535) {
+        [self showMessage:@"Geçersiz Port" text:@"Port 1024 ile 65535 arasında olmalı."];
+        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:SettingsSectionServer]
+                      withRowAnimation:UITableViewRowAnimationNone];
+        return;
+    }
+
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setInteger:port forKey:@"localServerPort"];
+
+    LocalServer *server = [LocalServer shared];
+    if (server.running && server.port != port) {
+        NSString *error = nil;
+        if (![server startWithPort:(uint16_t)port error:&error]) {
+            [self showMessage:@"Sunucu Başlatılamadı" text:error ?: @"Bilinmeyen hata."];
+        }
+    }
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:SettingsSectionServer]
+                  withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (void)rgbSliderChanged:(UISlider *)sender {
@@ -432,15 +616,13 @@
     });
 }
 
-#pragma mark - Ayar Eylemleri
+#pragma mark - Ayar eylemleri
 
 - (void)presetColorTapped:(UIButton *)sender {
-    if (sender.tag < 0 || sender.tag >= self.presetColors.count) return;
+    if (sender.tag < 0 || sender.tag >= (NSInteger)self.presetColors.count) return;
     NSString *selectedHex = self.presetColors[sender.tag][@"hex"];
 
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    [defaults setObject:selectedHex forKey:@"accentColorHex"];
-    [defaults synchronize];
+    [[NSUserDefaults standardUserDefaults] setObject:selectedHex forKey:@"accentColorHex"];
 
     // Tüm uygulama genelinde vurgu rengini güncelle
     [[NSNotificationCenter defaultCenter] postNotificationName:@"OsmanBrowserAccentColorDidChange" object:nil];
@@ -449,58 +631,166 @@
 
 - (void)searchEngineChanged:(UISegmentedControl *)sender {
     NSInteger idx = sender.selectedSegmentIndex;
-    if (idx >= 0 && idx < self.searchEngines.count) {
-        NSString *selectedEngine = self.searchEngines[idx];
-        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-        [defaults setObject:selectedEngine forKey:@"searchEngine"];
-        [defaults synchronize];
+    if (idx >= 0 && idx < (NSInteger)self.searchEngines.count) {
+        [[NSUserDefaults standardUserDefaults] setObject:self.searchEngines[idx] forKey:@"searchEngine"];
     }
 }
 
+- (void)uiStyleChanged:(UISegmentedControl *)sender {
+    OsmanUIStyle style = (OsmanUIStyle)sender.selectedSegmentIndex;
+    [[NSUserDefaults standardUserDefaults] setObject:[OsmanStyle keyForStyle:style] forKey:@"uiStyle"];
+    [self postSettingsChangeForKey:@"uiStyle"];
+}
+
 - (void)switchChanged:(UISwitch *)sender {
-    NSArray<NSString *> *keys = @[@"historyEnabled", @"saveGoogleAccount", @"adBlockEnabled"];
-    if (sender.tag < 0 || sender.tag >= keys.count) return;
+    // tag -> ayar anahtarı
+    NSArray<NSString *> *keys = @[@"historyEnabled", @"saveGoogleAccount", @"adBlockEnabled", @"keepScreenOn"];
+    if (sender.tag < 0 || sender.tag >= (NSInteger)keys.count) return;
 
     NSString *key = keys[sender.tag];
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    [defaults setBool:sender.isOn forKey:key];
-    [defaults synchronize];
+    [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:key];
 
-    // Tarayıcı bu bildirimle web görünümünü / reklam kurallarını günceller
-    [[NSNotificationCenter defaultCenter] postNotificationName:OsmanSettingsDidChangeNotification
-                                                        object:nil
-                                                      userInfo:@{@"key": key}];
+    // Tarayıcı / uygulama bu bildirimle gerekli güncellemeyi yapar
+    [self postSettingsChangeForKey:key];
+}
+
+- (void)serverSwitchChanged:(UISwitch *)sender {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    LocalServer *server = [LocalServer shared];
+
+    if (sender.isOn) {
+        NSInteger port = [defaults integerForKey:@"localServerPort"];
+        NSString *error = nil;
+        if ([server startWithPort:(uint16_t)port error:&error]) {
+            [defaults setBool:YES forKey:@"localServerEnabled"];
+        } else {
+            [sender setOn:NO animated:YES];
+            [defaults setBool:NO forKey:@"localServerEnabled"];
+            [self showMessage:@"Sunucu Başlatılamadı" text:error ?: @"Bilinmeyen hata."];
+        }
+    } else {
+        [server stop];
+        [defaults setBool:NO forKey:@"localServerEnabled"];
+    }
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:SettingsSectionServer]
+                  withRowAnimation:UITableViewRowAnimationNone];
 }
 
 #pragma mark - UITableViewDelegate
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    if (indexPath.section != 2) return;
 
-    if (indexPath.row == 3) {
-        [self confirmWithTitle:@"Geçmişi Temizle"
-                       message:@"Tüm geçmiş kayıtları silinecek."
-                  actionTitle:@"Sil"
-                       action:^{
-            [[HistoryManager shared] clearAll];
-            [self showMessage:@"Tamam" text:@"Geçmiş silindi."];
-        }];
-    } else if (indexPath.row == 4) {
-        [self confirmWithTitle:@"Oturum Verilerini Sil"
-                       message:@"Çerezler ve önbellek silinecek. Google dahil tüm sitelerdeki oturumların kapanır."
-                  actionTitle:@"Sil"
-                       action:^{
-            NSSet *types = [WKWebsiteDataStore allWebsiteDataTypes];
-            NSDate *since = [NSDate dateWithTimeIntervalSince1970:0];
-            [[WKWebsiteDataStore defaultDataStore] removeDataOfTypes:types
-                                                       modifiedSince:since
-                                                   completionHandler:^{
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    [self showMessage:@"Tamam" text:@"Oturum verileri silindi. Açık sayfayı yenilediğinde çıkış yapmış olursun."];
-                });
+    if (indexPath.section == SettingsSectionBrowser && indexPath.row == 1) {
+        NSURL *url = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+        return;
+    }
+
+    if (indexPath.section == SettingsSectionPrivacy) {
+        if (indexPath.row == 3) {
+            [self confirmWithTitle:@"Geçmişi Temizle"
+                           message:@"Tüm geçmiş kayıtları silinecek."
+                       actionTitle:@"Sil"
+                            action:^{
+                [[HistoryManager shared] clearAll];
+                [self showMessage:@"Tamam" text:@"Geçmiş silindi."];
             }];
-        }];
+        } else if (indexPath.row == 4) {
+            [self confirmWithTitle:@"Oturum Verilerini Sil"
+                           message:@"Çerezler ve önbellek silinecek. Google dahil tüm sitelerdeki oturumların kapanır."
+                       actionTitle:@"Sil"
+                            action:^{
+                NSSet *types = [WKWebsiteDataStore allWebsiteDataTypes];
+                NSDate *since = [NSDate dateWithTimeIntervalSince1970:0];
+                [[WKWebsiteDataStore defaultDataStore] removeDataOfTypes:types
+                                                           modifiedSince:since
+                                                       completionHandler:^{
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [self showMessage:@"Tamam" text:@"Oturum verileri silindi. Açık sayfayı yenilediğinde çıkış yapmış olursun."];
+                    });
+                }];
+            }];
+        }
+        return;
+    }
+
+    if (indexPath.section == SettingsSectionServer) {
+        if (indexPath.row == 1) {
+            [self showAddressActions];
+        } else if (indexPath.row == 3) {
+            [self presentDocumentPicker];
+        } else if (indexPath.row == 4) {
+            [self openDocumentsInFiles];
+        }
+    }
+}
+
+#pragma mark - Yerel sunucu işlemleri
+
+- (void)showAddressActions {
+    LocalServer *server = [LocalServer shared];
+    if (!server.running) return;
+
+    NSString *network = [server networkAddressString];
+    NSString *address = network ?: [server loopbackAddressString];
+
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:address
+                                                                   message:nil
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Tarayıcıda Aç" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSURL *url = [NSURL URLWithString:[server loopbackAddressString]];
+        RootTabBarController *root = (RootTabBarController *)self.tabBarController;
+        if ([root isKindOfClass:[RootTabBarController class]]) {
+            [root openExternalURL:url];
+        }
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Adresi Kopyala" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [UIPasteboard generalPasteboard].string = address;
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Vazgeç" style:UIAlertActionStyleCancel handler:nil]];
+
+    NSIndexPath *path = [NSIndexPath indexPathForRow:1 inSection:SettingsSectionServer];
+    sheet.popoverPresentationController.sourceView = [self.tableView cellForRowAtIndexPath:path] ?: self.view;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)presentDocumentPicker {
+    UIDocumentPickerViewController *picker =
+        [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeItem, UTTypeFolder] asCopy:NO];
+    picker.delegate = self;
+    picker.allowsMultipleSelection = YES;
+    [self presentViewController:picker animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSURL *root = [LocalServer rootDirectory];
+    NSInteger copied = 0;
+
+    for (NSURL *url in urls) {
+        BOOL accessing = [url startAccessingSecurityScopedResource];
+        NSURL *destination = [root URLByAppendingPathComponent:url.lastPathComponent];
+        [fm removeItemAtURL:destination error:nil];
+        if ([fm copyItemAtURL:url toURL:destination error:nil]) {
+            copied++;
+        }
+        if (accessing) [url stopAccessingSecurityScopedResource];
+    }
+
+    NSString *message = copied > 0
+        ? [NSString stringWithFormat:@"%ld öğe Sites klasörüne eklendi. Klasör eklediysen adres şöyle olur: http://…/klasör-adı/", (long)copied]
+        : @"Dosya kopyalanamadı.";
+    [self showMessage:@"Sunucu Dosyaları" text:message];
+}
+
+// Dosyalar uygulamasında OsmanBrowser'ın klasörünü aç
+- (void)openDocumentsInFiles {
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *encoded = [docs stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLPathAllowedCharacterSet]];
+    NSURL *url = [NSURL URLWithString:[@"shareddocuments://" stringByAppendingString:encoded ?: docs]];
+    if (url) {
+        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
     }
 }
 
