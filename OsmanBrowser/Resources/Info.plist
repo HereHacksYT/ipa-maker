@@ -17,27 +17,76 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>2.0.0</string>
+	<string>3.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>2.0.0</string>
+	<string>3.0.0</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
 	<string>15.0</string>
-	
+
 	<!-- İnternet İzni -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
-	
+
+	<!-- Yerel ağ (localhost sunucusunu Wi-Fi'daki diğer cihazlardan açmak için) -->
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Yerel sunucu, index.html gibi dosyalarını aynı Wi-Fi ağındaki cihazlara sunmak için yerel ağı kullanır.</string>
+
+	<!-- Dosyalar uygulamasında Documents klasörü (Downloads, Sites) görünsün -->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
+
+	<!-- Bağlantı açma: http/https (varsayılan tarayıcı) ve osmanbrowser:// -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.osmanburda.osmanbrowser.web</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>http</string>
+				<string>https</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.osmanburda.osmanbrowser.scheme</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>osmanbrowser</string>
+			</array>
+		</dict>
+	</array>
+
+	<!-- Dosyalar'dan .html dosyalarını OsmanBrowser ile açma -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>HTML Belgesi</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>public.html</string>
+				<string>public.xhtml</string>
+			</array>
+		</dict>
+	</array>
+
 	<!-- Uygulama Ayarları -->
-	<key>UIApplicationSceneManifest</key>
-	<dict>
-		<key>UIApplicationSupportsMultipleScenes</key>
-		<false/>
-	</dict>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiredDeviceCapabilities</key>
@@ -48,7 +97,7 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
-	
+
 	<!-- İkon Tanımları (SpringBoard'da ikonun görünmesi için) -->
 	<key>CFBundleIcons</key>
 	<dict>
