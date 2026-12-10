@@ -22,12 +22,16 @@ OsmanBrowser_FILES = OsmanBrowser/main.m \
                      OsmanBrowser/LocalServer.m \
                      OsmanBrowser/StartPage.m \
                      OsmanBrowser/UIStyle.m \
-                     OsmanBrowser/AdBlocker.m
+                     OsmanBrowser/AdBlocker.m \
+                     OsmanBrowser/SearchEngine.m \
+                     OsmanBrowser/AppLock.m \
+                     OsmanBrowser/DataReset.m \
+                     OsmanBrowser/MediaDownloaderViewController.m
 
 # Info.plist ve ikonların olduğu klasör (ÇOK ÖNEMLİ):
 OsmanBrowser_RESOURCE_DIRS = OsmanBrowser/Resources
 
-OsmanBrowser_FRAMEWORKS = UIKit Foundation WebKit QuickLook UniformTypeIdentifiers
+OsmanBrowser_FRAMEWORKS = UIKit Foundation WebKit QuickLook UniformTypeIdentifiers LocalAuthentication AVFoundation ImageIO
 OsmanBrowser_CFLAGS = -fobjc-arc
 OsmanBrowser_INSTALL_PATH = /Applications
 

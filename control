@@ -1,8 +1,8 @@
 Package: com.osmanburda.osmanbrowser
 Name: OsmanBrowser
-Version: 3.0.0
+Version: 4.0.0
 Architecture: iphoneos-arm64
-Description: WKWebView tarayıcı: sekmeler, gizli sekme, indirilenler, yerel sunucu, geçmiş, reklam engelleyici
+Description: WKWebView tarayıcı: kilit, sekmeler, gizli sekme, PiP, medya indirici, yerel sunucu, indirilenler
 Maintainer: OsmanBurda
 Author: OsmanBurda
 Section: Applications
