@@ -9,6 +9,8 @@ extern NSString * const OsmanSettingsDidChangeNotification;
 
 // Kayıtlı tema rengini tüm pencerelere uygular
 - (void)applySavedAccentColor;
+// Ayarların ilk kurulumdaki varsayılanlarını kaydeder
++ (void)registerDefaultSettings;
 + (UIColor *)colorFromHexString:(NSString *)hexString;
 + (NSString *)hexStringFromRed:(NSInteger)red green:(NSInteger)green blue:(NSInteger)blue;
 + (void)getRed:(NSInteger *)red green:(NSInteger *)green blue:(NSInteger *)blue fromHexString:(NSString *)hexString;

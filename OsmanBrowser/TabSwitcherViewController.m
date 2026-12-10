@@ -210,8 +210,12 @@
     TabCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"TabCard" forIndexPath:indexPath];
     BrowserTab *tab = self.tabs[indexPath.item];
 
-    cell.titleLabel.text = [tab displayTitle];
-    cell.thumbView.image = tab.thumbnail;
+    BOOL hideContent = NO;
+    if (tab.isPrivate && [self.delegate respondsToSelector:@selector(tabSwitcherShouldHidePrivateContent)]) {
+        hideContent = [self.delegate tabSwitcherShouldHidePrivateContent];
+    }
+    cell.titleLabel.text = hideContent ? @"Gizli Sekme" : [tab displayTitle];
+    cell.thumbView.image = hideContent ? nil : tab.thumbnail;
     cell.badgeLabel.hidden = !tab.isPrivate;
     cell.contentView.backgroundColor = tab.isPrivate
         ? [OsmanStyle privateBackgroundColor]

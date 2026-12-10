@@ -13,5 +13,7 @@ extern NSString * const OsmanHistoryDidChangeNotification;
 - (void)addURL:(NSURL *)url title:(NSString *)title;
 - (void)removeEntryAtIndex:(NSUInteger)index;
 - (void)clearAll;
+// Bekleyen kaydı hemen diske yazar (arka plana geçerken)
+- (void)flush;
 
 @end

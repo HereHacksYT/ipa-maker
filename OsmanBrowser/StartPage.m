@@ -1,5 +1,6 @@
 #import "StartPage.h"
 #import "UIStyle.h"
+#import "SearchEngine.h"
 
 @implementation StartPage
 
@@ -15,10 +16,11 @@
 }
 
 + (NSString *)searchAction {
-    NSString *engine = [[NSUserDefaults standardUserDefaults] stringForKey:@"searchEngine"];
-    if ([engine isEqualToString:@"DuckDuckGo"]) return @"https://duckduckgo.com/";
-    if ([engine isEqualToString:@"Bing"]) return @"https://www.bing.com/search";
-    return @"https://www.google.com/search";
+    return [SearchEngine formActionForName:[SearchEngine currentName]];
+}
+
++ (NSString *)searchParam {
+    return [SearchEngine formParamForName:[SearchEngine currentName]];
 }
 
 + (NSString *)htmlForPrivate:(BOOL)isPrivate {
@@ -66,7 +68,7 @@
         @"</style></head><body>"
         @"{{LOGO}}<h1>{{TITLE}}</h1><p>{{SUB}}</p>"
         @"<form id=\"f\" action=\"{{ACTION}}\" method=\"get\">"
-        @"<input id=\"q\" name=\"q\" type=\"search\" placeholder=\"Arama yap veya URL gir\" "
+        @"<input id=\"q\" name=\"{{PARAM}}\" type=\"search\" placeholder=\"Arama yap veya URL gir\" "
         @"autocapitalize=\"none\" autocorrect=\"off\"></form>"
         @"<script>"
         @"document.getElementById('f').addEventListener('submit',function(e){"
@@ -81,6 +83,7 @@
     html = [html stringByReplacingOccurrencesOfString:@"{{TITLE}}" withString:title];
     html = [html stringByReplacingOccurrencesOfString:@"{{SUB}}" withString:sub];
     html = [html stringByReplacingOccurrencesOfString:@"{{ACTION}}" withString:[self searchAction]];
+    html = [html stringByReplacingOccurrencesOfString:@"{{PARAM}}" withString:[self searchParam]];
     return html;
 }
 

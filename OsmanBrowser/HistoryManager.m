@@ -2,11 +2,12 @@
 
 NSString * const OsmanHistoryDidChangeNotification = @"OsmanBrowserHistoryDidChange";
 
-static NSString * const kHistoryStorageKey = @"browsingHistory";
 static const NSUInteger kHistoryMaxEntries = 500;
 
 @interface HistoryManager ()
 @property (nonatomic, strong) NSMutableArray<NSDictionary *> *items;
+@property (nonatomic, strong) dispatch_queue_t ioQueue;
+@property (nonatomic, assign) BOOL savePending;
 @end
 
 @implementation HistoryManager
@@ -24,11 +25,30 @@ static const NSUInteger kHistoryMaxEntries = 500;
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"historyEnabled"];
 }
 
++ (NSURL *)storageURL {
+    NSFileManager *fm = [NSFileManager defaultManager];
+    NSURL *support = [[fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask] firstObject];
+    [fm createDirectoryAtURL:support withIntermediateDirectories:YES attributes:nil error:nil];
+    return [support URLByAppendingPathComponent:@"history.plist"];
+}
+
 - (instancetype)init {
     self = [super init];
     if (self) {
-        NSArray *saved = [[NSUserDefaults standardUserDefaults] arrayForKey:kHistoryStorageKey];
+        _ioQueue = dispatch_queue_create("com.osmanburda.osmanbrowser.history", DISPATCH_QUEUE_SERIAL);
+
+        NSArray *saved = [NSArray arrayWithContentsOfURL:[HistoryManager storageURL] error:nil];
+        if (!saved) {
+            // Eski sürümlerden taşı (NSUserDefaults -> dosya)
+            NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+            NSArray *legacy = [defaults arrayForKey:@"browsingHistory"];
+            if (legacy) {
+                saved = legacy;
+                [defaults removeObjectForKey:@"browsingHistory"];
+            }
+        }
         _items = saved ? [saved mutableCopy] : [NSMutableArray array];
+        if (saved) [self scheduleSave];
     }
     return self;
 }
@@ -65,7 +85,7 @@ static const NSUInteger kHistoryMaxEntries = 500;
     while (self.items.count > kHistoryMaxEntries) {
         [self.items removeLastObject];
     }
-    [self save];
+    [self changed];
 }
 
 - (void)removeEntryAtIndex:(NSUInteger)index {
@@ -73,17 +93,47 @@ static const NSUInteger kHistoryMaxEntries = 500;
         return;
     }
     [self.items removeObjectAtIndex:index];
-    [self save];
+    [self changed];
 }
 
 - (void)clearAll {
     [self.items removeAllObjects];
-    [self save];
+    [self changed];
+    [self flush];
 }
 
-- (void)save {
-    [[NSUserDefaults standardUserDefaults] setObject:[self.items copy] forKey:kHistoryStorageKey];
+#pragma mark - Kaydetme (arka planda, gecikmeli)
+
+- (void)changed {
     [[NSNotificationCenter defaultCenter] postNotificationName:OsmanHistoryDidChangeNotification object:nil];
+    [self scheduleSave];
+}
+
+// Her sayfa yüklemesinde diske yazmak yerine 1.5 sn bekleyip tek seferde arka planda yazar
+- (void)scheduleSave {
+    if (self.savePending) return;
+    self.savePending = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        self.savePending = NO;
+        [self writeSnapshotAsync:YES];
+    });
+}
+
+- (void)flush {
+    [self writeSnapshotAsync:NO];
+}
+
+- (void)writeSnapshotAsync:(BOOL)async {
+    NSArray *snapshot = [self.items copy];
+    NSURL *url = [HistoryManager storageURL];
+    void (^work)(void) = ^{
+        [snapshot writeToURL:url error:nil];
+    };
+    if (async) {
+        dispatch_async(self.ioQueue, work);
+    } else {
+        dispatch_sync(self.ioQueue, work);
+    }
 }
 
 @end

@@ -1,18 +1,166 @@
 #import "BrowserViewController.h"
 #import "BrowserTab.h"
 #import "AppDelegate.h"
+#import "AppLock.h"
 #import "HistoryManager.h"
 #import "AdBlocker.h"
 #import "DownloadManager.h"
 #import "LocalServer.h"
 #import "StartPage.h"
 #import "UIStyle.h"
+#import "SearchEngine.h"
+#import "MediaDownloaderViewController.h"
+#import "DataReset.h"
 
 static void *kTabObserverContext = &kTabObserverContext;
+
+// Aynı anda canlı tutulacak en fazla sekme sayısı (fazlası askıya alınır)
+static const NSInteger kMaxLiveTabs = 8;
+
+static NSString * const kDesktopUserAgent = @"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15";
 
 static NSArray<NSString *> *TabObservedKeyPaths(void) {
     return @[@"URL", @"title", @"canGoBack", @"canGoForward", @"estimatedProgress", @"loading"];
 }
+
+// Tüm sekmeler tek WebKit süreç havuzunu paylaşır (bellek ve açılış hızı için)
+static WKProcessPool *SharedProcessPool(void) {
+    static WKProcessPool *pool = nil;
+    static dispatch_once_t onceToken;
+    dispatch_once(&onceToken, ^{
+        pool = [[WKProcessPool alloc] init];
+    });
+    return pool;
+}
+
+#pragma mark - JavaScript parçaları
+
+static NSString *ConsoleHookSource(void) {
+    return @"(function() {"
+        "  if (window.__osmanConsoleHooked) return;"
+        "  window.__osmanConsoleHooked = true;"
+        "  function formatArg(arg) {"
+        "    if (arg === null) return 'null';"
+        "    if (arg === undefined) return 'undefined';"
+        "    if (typeof arg === 'object') {"
+        "      try { return JSON.stringify(arg); } catch (e) { return String(arg); }"
+        "    }"
+        "    return String(arg);"
+        "  }"
+        "  ['log', 'warn', 'error', 'info'].forEach(function(level) {"
+        "    var orig = console[level];"
+        "    console[level] = function() {"
+        "      var args = Array.prototype.slice.call(arguments);"
+        "      var msg = args.map(formatArg).join(' ');"
+        "      var ts = new Date().toLocaleTimeString();"
+        "      try {"
+        "        window.webkit.messageHandlers.consoleLog.postMessage({"
+        "          type: level,"
+        "          message: msg,"
+        "          timestamp: ts"
+        "        });"
+        "      } catch (err) {}"
+        "      if (orig) { orig.apply(console, arguments); }"
+        "    };"
+        "  });"
+        "  window.addEventListener('error', function(e) {"
+        "    try {"
+        "      window.webkit.messageHandlers.consoleLog.postMessage({"
+        "        type: 'error',"
+        "        message: e.message + ' (' + e.filename + ':' + e.lineno + ')',"
+        "        timestamp: new Date().toLocaleTimeString()"
+        "      });"
+        "    } catch (err) {}"
+        "  });"
+        "})();";
+}
+
+// Video Picture-in-Picture durumunu native tarafa bildirir
+static NSString *PiPHookSource(void) {
+    return @"(function(){"
+        "if(window.__osmanPiPHooked)return;window.__osmanPiPHooked=true;"
+        "document.addEventListener('webkitpresentationmodechanged',function(e){"
+        "var v=e.target;var active=false;"
+        "try{active=(v.webkitPresentationMode==='picture-in-picture');}catch(x){}"
+        "try{window.webkit.messageHandlers.pipState.postMessage(active);}catch(x){}"
+        "},true);"
+        "})();";
+}
+
+// Masaüstü modunda dokunmatik algısını ezer
+static NSString *DesktopModeSource(void) {
+    return @"(function(){"
+        "try{Object.defineProperty(navigator,'maxTouchPoints',{get:function(){return 0;},configurable:true});}catch(e){}"
+        "try{Object.defineProperty(navigator,'platform',{get:function(){return 'MacIntel';},configurable:true});}catch(e){}"
+        "try{Object.defineProperty(navigator,'vendor',{get:function(){return 'Apple Computer, Inc.';},configurable:true});}catch(e){}"
+        "var names=['ontouchstart','ontouchend','ontouchmove','ontouchcancel','TouchEvent','Touch','TouchList','createTouch','createTouchList'];"
+        "var targets=[window,document];"
+        "try{targets.push(Window.prototype);}catch(e){}"
+        "try{targets.push(Document.prototype);}catch(e){}"
+        "try{targets.push(Element.prototype);}catch(e){}"
+        "try{targets.push(HTMLElement.prototype);}catch(e){}"
+        "if(typeof GlobalEventHandlers!=='undefined'){try{targets.push(GlobalEventHandlers.prototype);}catch(e){}}"
+        "for(var i=0;i<targets.length;i++){for(var j=0;j<names.length;j++){try{delete targets[i][names[j]];}catch(e){}}}"
+        "try{"
+        "var origMM=window.matchMedia.bind(window);"
+        "window.matchMedia=function(q){"
+        "var s=String(q).split(' ').join('').toLowerCase();var force=null;"
+        "if(s.indexOf('pointer:coarse')>=0||s.indexOf('hover:none')>=0){force=false;}"
+        "else if(s.indexOf('pointer:fine')>=0||s.indexOf('hover:hover')>=0){force=true;}"
+        "var r=origMM(q);if(force===null){return r;}"
+        "return {matches:force,media:String(q),onchange:null,addListener:function(){},removeListener:function(){},"
+        "addEventListener:function(){},removeEventListener:function(){},dispatchEvent:function(){return false;}};"
+        "};"
+        "}catch(e){}"
+        "})();";
+}
+
+static NSString *EnterPiPSource(void) {
+    return @"(function(){"
+        "var vids=Array.prototype.slice.call(document.querySelectorAll('video'));"
+        "if(!vids.length){return 'no-video';}"
+        "var v=vids.filter(function(x){return !x.paused&&!x.ended;})[0]"
+        "||vids.filter(function(x){return x.readyState>0;})[0]||vids[0];"
+        "try{if(v.webkitSupportsPresentationMode&&v.webkitSupportsPresentationMode('picture-in-picture')){"
+        "v.webkitSetPresentationMode('picture-in-picture');return 'ok';}}catch(e){}"
+        "try{if(v.requestPictureInPicture){v.requestPictureInPicture();return 'ok';}}catch(e){}"
+        "return 'unsupported';"
+        "})();";
+}
+
+// Sayfadaki görsel ve videoları JSON olarak toplar
+static NSString *MediaScanSource(void) {
+    return @"(function(){"
+        "var out=[],seen={};"
+        "function abs(u){try{return new URL(u,document.baseURI).href;}catch(e){return null;}}"
+        "function ext(u){return u.split('#')[0].split('?')[0].split('.').pop().toLowerCase();}"
+        "function add(u,type,thumb,w,h){"
+        "if(!u)return;u=abs(u);if(!u||u.indexOf('http')!==0)return;"
+        "var e=ext(u);if(e==='m3u8'||e==='mpd')return;"
+        "if(seen[u])return;seen[u]=1;"
+        "out.push({url:u,type:type,thumb:thumb?abs(thumb):null,w:w||0,h:h||0});}"
+        "var imgs=document.images;"
+        "for(var i=0;i<imgs.length;i++){var im=imgs[i];var w=im.naturalWidth||0,h=im.naturalHeight||0;"
+        "if(w&&h&&(w<48||h<48))continue;"
+        "add(im.currentSrc||im.src||im.getAttribute('data-src')||im.getAttribute('data-original'),'image',null,w,h);}"
+        "var srcs=document.querySelectorAll('picture source[srcset]');"
+        "for(var j=0;j<srcs.length;j++){var parts=srcs[j].getAttribute('srcset').split(',');"
+        "var last=parts[parts.length-1].trim().split(' ')[0];add(last,'image');}"
+        "var vids=document.querySelectorAll('video');"
+        "for(var k=0;k<vids.length;k++){var v=vids[k];var poster=v.poster||null;"
+        "add(v.currentSrc||v.src,'video',poster,v.videoWidth,v.videoHeight);"
+        "var ss=v.querySelectorAll('source');for(var m=0;m<ss.length;m++){add(ss[m].src,'video',poster);}}"
+        "var links=document.querySelectorAll('a[href]');"
+        "var iex=['jpg','jpeg','png','gif','webp','bmp','avif'],vex=['mp4','webm','mov','m4v'];"
+        "for(var n=0;n<links.length;n++){var href=links[n].href;var e2=ext(href);"
+        "if(iex.indexOf(e2)>=0){add(href,'image');}else if(vex.indexOf(e2)>=0){add(href,'video');}}"
+        "var og=document.querySelector(\"meta[property='og:image']\");"
+        "if(og&&og.content){add(og.content,'image');}"
+        "return JSON.stringify(out.slice(0,300));"
+        "})();";
+}
+
+#pragma mark - Sınıf uzantısı
 
 @interface BrowserViewController ()
 
@@ -31,6 +179,7 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
 @property (nonatomic, strong) UIProgressView *progressView;
 @property (nonatomic, strong) UILabel *toastLabel;
 @property (nonatomic, assign) NSInteger toastToken;
+@property (nonatomic, strong) UIView *transitionOverlay;
 
 // Yerleşim (araç çubuğu üstte / altta)
 @property (nonatomic, strong) NSLayoutConstraint *toolbarHeightConstraint;
@@ -43,6 +192,9 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
 @property (nonatomic, strong) WKWebsiteDataStore *privateStore;
 @property (nonatomic, strong) WKWebsiteDataStore *ephemeralStore;
 @property (nonatomic, assign) BOOL lastPersistent;
+
+// Gizli sekme kilidi
+@property (nonatomic, assign) BOOL privateUnlocked;
 
 @property (nonatomic, strong) ConsoleViewController *consoleVC;
 
@@ -71,6 +223,10 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     [center addObserver:self selector:@selector(settingsDidChange:) name:OsmanSettingsDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(downloadFinished:) name:OsmanDownloadFinishedNotification object:nil];
     [center addObserver:self selector:@selector(downloadFailed:) name:OsmanDownloadFailedNotification object:nil];
+    [center addObserver:self selector:@selector(appDidEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [center addObserver:self selector:@selector(appBecameActive:) name:OsmanAppActiveNotification object:nil];
+    [center addObserver:self selector:@selector(appUnlocked:) name:OsmanAppUnlockedNotification object:nil];
+    [center addObserver:self selector:@selector(dataDidReset:) name:OsmanDataDidResetNotification object:nil];
 
     [self applyStyle];
     [self openNewTabPrivate:NO url:nil select:YES];
@@ -87,6 +243,17 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
         return UIStatusBarStyleLightContent;
     }
     return UIStatusBarStyleDefault;
+}
+
+- (void)didReceiveMemoryWarning {
+    [super didReceiveMemoryWarning];
+    // Bellek azalırsa arka plandaki sekmeleri askıya al
+    [[NSURLCache sharedURLCache] removeAllCachedResponses];
+    for (BrowserTab *tab in [self.tabs copy]) {
+        if (tab != self.currentTab) {
+            [self suspendTab:tab];
+        }
+    }
 }
 
 #pragma mark - Arayüz kurulumu
@@ -224,7 +391,7 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
         [self.webContainer.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
         [self.separatorView.bottomAnchor constraintEqualToAnchor:self.toolbarView.bottomAnchor]
     ];
-    // Araç çubuğu alttayken (Safari stili)
+    // Araç çubuğu alttayken
     self.bottomConstraints = @[
         [self.webContainer.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
         [self.webContainer.bottomAnchor constraintEqualToAnchor:self.toolbarView.topAnchor],
@@ -269,7 +436,7 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     });
 }
 
-#pragma mark - Stil
+#pragma mark - Stil ve konum
 
 - (void)applyStyle {
     BrowserTab *tab = self.currentTab;
@@ -315,6 +482,98 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     [self setNeedsStatusBarAppearanceUpdate];
 }
 
+// Adres çubuğunu animasyonla alta / üste taşır
+- (void)setToolbarAtBottom:(BOOL)bottom animated:(BOOL)animated {
+    [[NSUserDefaults standardUserDefaults] setBool:bottom forKey:@"addressBarBottom"];
+    if (!animated) {
+        [self applyStyle];
+        return;
+    }
+    [self.view layoutIfNeeded];
+    [UIView animateWithDuration:0.45
+                          delay:0
+         usingSpringWithDamping:0.82
+          initialSpringVelocity:0.3
+                        options:UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{
+        [self applyStyle];
+        [self.view layoutIfNeeded];
+    } completion:nil];
+    [self rebuildMenu];
+}
+
+#pragma mark - Gizli sekme kilidi
+
+- (BOOL)privateLockActive {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"privateLockEnabled"] && [AppLock canAuthenticate];
+}
+
+// Gizli sekmeye geçmeden önce (ayar açıksa) kimlik doğrulaması ister
+- (void)ensurePrivateAccess:(void (^)(void))proceed {
+    if (![self privateLockActive] || self.privateUnlocked) {
+        proceed();
+        return;
+    }
+    [[AppLock shared] authenticateWithReason:@"Gizli sekmeleri açmak için kimliğini doğrula" completion:^(BOOL success) {
+        if (success) {
+            self.privateUnlocked = YES;
+            proceed();
+        }
+    }];
+}
+
+- (NSInteger)nearestNormalTabIndexFrom:(NSInteger)start {
+    NSInteger count = (NSInteger)self.tabs.count;
+    for (NSInteger distance = 0; distance < count; distance++) {
+        NSInteger after = start + distance;
+        NSInteger before = start - distance;
+        if (after >= 0 && after < count && !self.tabs[after].isPrivate) return after;
+        if (before >= 0 && before < count && !self.tabs[before].isPrivate) return before;
+    }
+    return -1;
+}
+
+- (void)leavePrivateTabs {
+    NSInteger index = [self nearestNormalTabIndexFrom:self.currentIndex];
+    if (index >= 0) {
+        [self selectTabAtIndex:index];
+    } else {
+        [self openNewTabPrivate:NO url:nil select:YES];
+    }
+}
+
+// Arka plandan dönünce açık gizli sekmeyi yeniden kilitle
+- (void)relockPrivateContent {
+    self.webContainer.hidden = YES;
+    self.urlTextField.text = @"";
+    [[AppLock shared] authenticateWithReason:@"Gizli sekmeleri açmak için kimliğini doğrula" completion:^(BOOL success) {
+        self.webContainer.hidden = NO;
+        if (success) {
+            self.privateUnlocked = YES;
+            [self updateURLField];
+        } else {
+            [self leavePrivateTabs];
+        }
+    }];
+}
+
+- (void)appDidEnterBackground:(NSNotification *)note {
+    self.privateUnlocked = NO;
+}
+
+- (void)appBecameActive:(NSNotification *)note {
+    if ([AppLock shared].locked) return; // uygulama kilidi zaten soracak
+    if (self.currentTab.isPrivate && [self privateLockActive] && !self.privateUnlocked) {
+        [self relockPrivateContent];
+    }
+}
+
+- (void)appUnlocked:(NSNotification *)note {
+    if (self.currentTab.isPrivate) {
+        self.privateUnlocked = YES;
+    }
+}
+
 #pragma mark - Sekme yönetimi
 
 - (BrowserTab *)currentTab {
@@ -325,6 +584,7 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
 }
 
 - (BrowserTab *)tabForWebView:(WKWebView *)webView {
+    if (!webView) return nil;
     for (BrowserTab *tab in self.tabs) {
         if (tab.webView == webView) return tab;
     }
@@ -334,14 +594,16 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
 - (BrowserTab *)openNewTabPrivate:(BOOL)isPrivate url:(NSURL *)url select:(BOOL)select {
     BrowserTab *tab = [[BrowserTab alloc] init];
     tab.isPrivate = isPrivate;
+    tab.lastActive = [NSDate date];
     [self.tabs addObject:tab];
-    [self buildWebViewForTab:tab loadURL:url];
+    [self buildWebViewForTab:tab loadURL:url restoreState:nil];
 
     if (select) {
         [self selectTabAtIndex:(NSInteger)self.tabs.count - 1];
     } else {
         [self updateChromeFromCurrentTab];
     }
+    [self enforceLiveTabLimit];
     return tab;
 }
 
@@ -354,6 +616,7 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     }
     self.currentIndex = index;
     [self displayCurrentTab];
+    [self enforceLiveTabLimit];
 }
 
 - (void)closeTabAtIndex:(NSInteger)index {
@@ -368,17 +631,25 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     if (self.tabs.count == 0) {
         self.currentIndex = 0;
         [self openNewTabPrivate:NO url:nil select:YES];
-    } else if (index < self.currentIndex) {
-        self.currentIndex -= 1;
-        [self updateChromeFromCurrentTab];
-    } else if (wasCurrent) {
-        self.currentIndex = MIN(index, (NSInteger)self.tabs.count - 1);
-        [self displayCurrentTab];
     } else {
-        [self updateChromeFromCurrentTab];
-    }
+        if (index < self.currentIndex) {
+            self.currentIndex -= 1;
+        } else if (wasCurrent) {
+            self.currentIndex = MIN(index, (NSInteger)self.tabs.count - 1);
+        }
 
-    [self updateChromeFromCurrentTab];
+        // Kilitliyken kapanan sekmenin yerine gizli sekme açılmasın
+        BrowserTab *next = self.currentTab;
+        if (next.isPrivate && [self privateLockActive] && !self.privateUnlocked) {
+            NSInteger normal = [self nearestNormalTabIndexFrom:self.currentIndex];
+            if (normal >= 0) {
+                self.currentIndex = normal;
+            } else {
+                [self openNewTabPrivate:NO url:nil select:YES];
+            }
+        }
+        [self displayCurrentTab];
+    }
 
     // Gizli sekme kalmadıysa gizli oturum verisini at
     BOOL hasPrivate = NO;
@@ -392,18 +663,35 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
 
 - (void)displayCurrentTab {
     BrowserTab *tab = self.currentTab;
+    if (tab && !tab.webView) {
+        [self resumeTab:tab];
+    }
+    tab.lastActive = [NSDate date];
+    if (!tab.isPrivate) {
+        self.privateUnlocked = NO;
+    }
 
+    // PiP'teki videonun sekmesi gizli de olsa canlı kalır, diğerleri ayrılır
     for (UIView *sub in [self.webContainer.subviews copy]) {
-        [sub removeFromSuperview];
+        if (sub == tab.webView) continue;
+        BrowserTab *owner = [self tabForWebView:(WKWebView *)sub];
+        if (owner && owner.pipActive) {
+            sub.hidden = YES;
+        } else {
+            [sub removeFromSuperview];
+        }
     }
     if (tab.webView) {
-        [self.webContainer addSubview:tab.webView];
-        [NSLayoutConstraint activateConstraints:@[
-            [tab.webView.topAnchor constraintEqualToAnchor:self.webContainer.topAnchor],
-            [tab.webView.bottomAnchor constraintEqualToAnchor:self.webContainer.bottomAnchor],
-            [tab.webView.leadingAnchor constraintEqualToAnchor:self.webContainer.leadingAnchor],
-            [tab.webView.trailingAnchor constraintEqualToAnchor:self.webContainer.trailingAnchor]
-        ]];
+        tab.webView.hidden = NO;
+        if (tab.webView.superview != self.webContainer) {
+            [self.webContainer addSubview:tab.webView];
+            [NSLayoutConstraint activateConstraints:@[
+                [tab.webView.topAnchor constraintEqualToAnchor:self.webContainer.topAnchor],
+                [tab.webView.bottomAnchor constraintEqualToAnchor:self.webContainer.bottomAnchor],
+                [tab.webView.leadingAnchor constraintEqualToAnchor:self.webContainer.leadingAnchor],
+                [tab.webView.trailingAnchor constraintEqualToAnchor:self.webContainer.trailingAnchor]
+            ]];
+        }
     }
     [self applyStyle];
     [self updateChromeFromCurrentTab];
@@ -411,7 +699,7 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
 }
 
 - (void)captureThumbnailForTab:(BrowserTab *)tab completion:(void (^)(void))completion {
-    if (!tab.webView || tab.webView.superview == nil) {
+    if (!tab.webView || tab.webView.superview == nil || tab.webView.hidden) {
         if (completion) completion();
         return;
     }
@@ -426,6 +714,52 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
 - (BOOL)isBlankTab:(BrowserTab *)tab {
     NSURL *url = tab.webView.URL;
     return (!url || [url.scheme.lowercaseString isEqualToString:@"about"]);
+}
+
+#pragma mark - Bellek yönetimi (sekme askıya alma)
+
+// Arka plandaki sekmenin WebView'unu bırakır; adres ve gezinme durumu saklanır
+- (void)suspendTab:(BrowserTab *)tab {
+    if (!tab.webView || tab == self.currentTab || tab.pipActive) return;
+
+    if ([self isBlankTab:tab]) {
+        tab.savedInteractionState = nil;
+        tab.savedURLString = nil;
+    } else {
+        tab.savedInteractionState = tab.webView.interactionState;
+        tab.savedURLString = tab.webView.URL.absoluteString;
+    }
+    [self teardownWebViewOfTab:tab];
+}
+
+- (void)resumeTab:(BrowserTab *)tab {
+    if (tab.webView) return;
+    NSURL *url = tab.savedURLString ? [NSURL URLWithString:tab.savedURLString] : nil;
+    [self buildWebViewForTab:tab loadURL:url restoreState:tab.savedInteractionState];
+    tab.savedInteractionState = nil;
+}
+
+// Canlı sekme sayısı sınırı aşılırsa en uzun süredir kullanılmayanı askıya al
+- (void)enforceLiveTabLimit {
+    NSMutableArray<BrowserTab *> *live = [NSMutableArray array];
+    for (BrowserTab *tab in self.tabs) {
+        if (tab.webView) [live addObject:tab];
+    }
+    if ((NSInteger)live.count <= kMaxLiveTabs) return;
+
+    [live sortUsingComparator:^NSComparisonResult(BrowserTab *a, BrowserTab *b) {
+        NSDate *da = a.lastActive ?: [NSDate distantPast];
+        NSDate *db = b.lastActive ?: [NSDate distantPast];
+        return [da compare:db];
+    }];
+
+    NSInteger liveCount = (NSInteger)live.count;
+    for (BrowserTab *tab in live) {
+        if (liveCount <= kMaxLiveTabs) break;
+        if (tab == self.currentTab || tab.pipActive) continue;
+        [self suspendTab:tab];
+        liveCount--;
+    }
 }
 
 #pragma mark - WKWebView oluşturma
@@ -447,72 +781,49 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     return self.ephemeralStore;
 }
 
-- (WKUserScript *)consoleHookScript {
-    NSString *consoleHookJS =
-        @"(function() {"
-        "  if (window.__osmanConsoleHooked) return;"
-        "  window.__osmanConsoleHooked = true;"
-        "  function formatArg(arg) {"
-        "    if (arg === null) return 'null';"
-        "    if (arg === undefined) return 'undefined';"
-        "    if (typeof arg === 'object') {"
-        "      try { return JSON.stringify(arg); } catch (e) { return String(arg); }"
-        "    }"
-        "    return String(arg);"
-        "  }"
-        "  ['log', 'warn', 'error', 'info'].forEach(function(level) {"
-        "    var orig = console[level];"
-        "    console[level] = function() {"
-        "      var args = Array.prototype.slice.call(arguments);"
-        "      var msg = args.map(formatArg).join(' ');"
-        "      var ts = new Date().toLocaleTimeString();"
-        "      try {"
-        "        window.webkit.messageHandlers.consoleLog.postMessage({"
-        "          type: level,"
-        "          message: msg,"
-        "          timestamp: ts"
-        "        });"
-        "      } catch (err) {}"
-        "      if (orig) { orig.apply(console, arguments); }"
-        "    };"
-        "  });"
-        "  window.addEventListener('error', function(e) {"
-        "    try {"
-        "      window.webkit.messageHandlers.consoleLog.postMessage({"
-        "        type: 'error',"
-        "        message: e.message + ' (' + e.filename + ':' + e.lineno + ')',"
-        "        timestamp: new Date().toLocaleTimeString()"
-        "      });"
-        "    } catch (err) {}"
-        "  });"
-        "})();";
-
-    return [[WKUserScript alloc] initWithSource:consoleHookJS
+- (WKUserScript *)userScriptWithSource:(NSString *)source {
+    return [[WKUserScript alloc] initWithSource:source
                                   injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                forMainFrameOnly:NO];
 }
 
-// Sekme için yeni bir WKWebView kurar ve verilen adresi (yoksa başlangıç sayfasını) yükler
-- (void)buildWebViewForTab:(BrowserTab *)tab loadURL:(NSURL *)url {
-    BOOL adBlock = [[NSUserDefaults standardUserDefaults] boolForKey:@"adBlockEnabled"];
+- (void)installScriptsOnController:(WKUserContentController *)controller desktop:(BOOL)desktop {
+    [controller removeAllUserScripts];
+    [controller addUserScript:[self userScriptWithSource:ConsoleHookSource()]];
+    [controller addUserScript:[self userScriptWithSource:PiPHookSource()]];
+    if (desktop) {
+        [controller addUserScript:[self userScriptWithSource:DesktopModeSource()]];
+    }
+}
+
+// Sekme için yeni bir WKWebView kurar; adres, kayıtlı durum veya başlangıç sayfasını yükler
+- (void)buildWebViewForTab:(BrowserTab *)tab loadURL:(NSURL *)url restoreState:(id)state {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    BOOL adBlock = [defaults boolForKey:@"adBlockEnabled"];
+    BOOL desktop = [defaults boolForKey:@"desktopMode"];
 
     WKWebViewConfiguration *config = [[WKWebViewConfiguration alloc] init];
     WKUserContentController *contentController = [[WKUserContentController alloc] init];
 
+    config.processPool = SharedProcessPool();
     config.websiteDataStore = [self dataStoreForTab:tab];
     // Google gibi siteler gömülü WebView'u Safari olarak tanısın
     config.applicationNameForUserAgent = @"Version/15.0 Mobile/15E148 Safari/604.1";
-
-    [contentController addUserScript:[self consoleHookScript]];
-    [contentController addScriptMessageHandler:self name:@"consoleLog"];
-    config.userContentController = contentController;
     config.allowsInlineMediaPlayback = YES;
+    config.allowsPictureInPictureMediaPlayback = YES;
+    config.defaultWebpagePreferences.preferredContentMode = desktop ? WKContentModeDesktop : WKContentModeRecommended;
+
+    [self installScriptsOnController:contentController desktop:desktop];
+    [contentController addScriptMessageHandler:self name:@"consoleLog"];
+    [contentController addScriptMessageHandler:self name:@"pipState"];
+    config.userContentController = contentController;
 
     WKWebView *webView = [[WKWebView alloc] initWithFrame:CGRectZero configuration:config];
     webView.translatesAutoresizingMaskIntoConstraints = NO;
     webView.navigationDelegate = self;
     webView.UIDelegate = self;
     webView.allowsBackForwardNavigationGestures = YES;
+    webView.customUserAgent = desktop ? kDesktopUserAgent : nil;
 
     tab.webView = webView;
     tab.contentController = contentController;
@@ -522,7 +833,9 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
 
     // Reklam engelleyici kuralları hazır olduktan sonra içeriği yükle
     [AdBlocker setEnabled:adBlock forController:contentController completion:^{
-        if (url) {
+        if (state) {
+            webView.interactionState = state;
+        } else if (url) {
             [self loadURL:url inWebView:webView];
         } else {
             [webView loadHTMLString:[StartPage htmlForPrivate:isPrivate] baseURL:nil];
@@ -555,25 +868,35 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     if (!tab.webView) return;
     [self removeObserversForTab:tab];
     [tab.contentController removeScriptMessageHandlerForName:@"consoleLog"];
+    [tab.contentController removeScriptMessageHandlerForName:@"pipState"];
     [tab.webView stopLoading];
     tab.webView.navigationDelegate = nil;
     tab.webView.UIDelegate = nil;
     [tab.webView removeFromSuperview];
     tab.webView = nil;
     tab.contentController = nil;
+    tab.pipActive = NO;
 }
 
 // Veri deposu ayarı değişince sekmeyi yeni ayarla yeniden kurar
 - (void)rebuildWebViewForTab:(BrowserTab *)tab {
+    if (!tab.webView) return; // askıdaki sekme geri açılırken zaten yeni ayarla kurulur
     NSURL *url = tab.webView.URL;
     if (url && [url.scheme.lowercaseString isEqualToString:@"about"]) {
         url = nil;
     }
     [self teardownWebViewOfTab:tab];
-    [self buildWebViewForTab:tab loadURL:url];
+    [self buildWebViewForTab:tab loadURL:url restoreState:nil];
     if (tab == self.currentTab) {
         [self displayCurrentTab];
     }
+}
+
+- (void)applyDesktopModeToTab:(BrowserTab *)tab {
+    if (!tab.webView) return;
+    BOOL desktop = [[NSUserDefaults standardUserDefaults] boolForKey:@"desktopMode"];
+    tab.webView.customUserAgent = desktop ? kDesktopUserAgent : nil;
+    [self installScriptsOnController:tab.contentController desktop:desktop];
 }
 
 #pragma mark - Ayar değişiklikleri
@@ -602,10 +925,106 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
                 }
             }];
         }
-    } else if ([key isEqualToString:@"uiStyle"]) {
+    } else if ([key isEqualToString:@"desktopMode"]) {
+        for (BrowserTab *tab in self.tabs) {
+            [self applyDesktopModeToTab:tab];
+        }
+        [self.currentTab.webView reload];
+        [self rebuildMenu];
+    } else if ([key isEqualToString:@"uiStyle"] || [key isEqualToString:@"addressBarBottom"]) {
         [self applyStyle];
         [self.view setNeedsLayout];
+        [self rebuildMenu];
+    } else if ([key isEqualToString:@"searchEngine"]) {
+        [self loadSearchEngineHomeWithTransition];
     }
+}
+
+- (void)dataDidReset:(NSNotification *)note {
+    // Tüm sekmeleri kapat ve ilk kurulumdaki gibi tek boş sekmeyle başla
+    for (BrowserTab *tab in self.tabs) {
+        [self teardownWebViewOfTab:tab];
+    }
+    [self.tabs removeAllObjects];
+    self.privateStore = nil;
+    self.ephemeralStore = nil;
+    self.privateUnlocked = NO;
+    self.currentIndex = 0;
+    self.lastPersistent = [[NSUserDefaults standardUserDefaults] boolForKey:@"saveGoogleAccount"];
+    [self applyStyle];
+    [self openNewTabPrivate:NO url:nil select:YES];
+}
+
+#pragma mark - Arama motoru geçişi (animasyonlu)
+
+- (void)showTransitionOverlayWithText:(NSString *)text {
+    [self.transitionOverlay removeFromSuperview];
+
+    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
+    blur.translatesAutoresizingMaskIntoConstraints = NO;
+    blur.alpha = 0.0;
+
+    UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleLarge];
+    [spinner startAnimating];
+
+    UILabel *label = [[UILabel alloc] init];
+    label.text = text;
+    label.font = [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold];
+    label.textAlignment = NSTextAlignmentCenter;
+
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[spinner, label]];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.spacing = 14;
+    [blur.contentView addSubview:stack];
+
+    [self.view addSubview:blur];
+    [NSLayoutConstraint activateConstraints:@[
+        [blur.topAnchor constraintEqualToAnchor:self.webContainer.topAnchor],
+        [blur.bottomAnchor constraintEqualToAnchor:self.webContainer.bottomAnchor],
+        [blur.leadingAnchor constraintEqualToAnchor:self.webContainer.leadingAnchor],
+        [blur.trailingAnchor constraintEqualToAnchor:self.webContainer.trailingAnchor],
+        [stack.centerXAnchor constraintEqualToAnchor:blur.contentView.centerXAnchor],
+        [stack.centerYAnchor constraintEqualToAnchor:blur.contentView.centerYAnchor]
+    ]];
+    self.transitionOverlay = blur;
+
+    [UIView animateWithDuration:0.28 animations:^{
+        blur.alpha = 1.0;
+    }];
+}
+
+- (void)hideTransitionOverlay {
+    UIView *overlay = self.transitionOverlay;
+    if (!overlay) return;
+    self.transitionOverlay = nil;
+
+    [UIView animateWithDuration:0.45
+                          delay:0.1
+                        options:UIViewAnimationOptionCurveEaseOut
+                     animations:^{
+        overlay.alpha = 0.0;
+        overlay.transform = CGAffineTransformMakeScale(1.06, 1.06);
+    } completion:^(BOOL finished) {
+        [overlay removeFromSuperview];
+    }];
+}
+
+// Yeni seçilen arama motorunun ana sayfasını mevcut sekmede geçiş animasyonuyla açar
+- (void)loadSearchEngineHomeWithTransition {
+    BrowserTab *tab = self.currentTab;
+    if (!tab.webView) return;
+
+    NSString *name = [SearchEngine currentName];
+    [self showTransitionOverlayWithText:[NSString stringWithFormat:@"%@ açılıyor…", name]];
+    [self loadURL:[SearchEngine homeURLForName:name] inWebView:tab.webView];
+
+    // Sayfa yüklenmezse takılı kalmasın
+    UIView *overlay = self.transitionOverlay;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(7.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (self.transitionOverlay == overlay) [self hideTransitionOverlay];
+    });
 }
 
 #pragma mark - Arayüz güncelleme
@@ -616,87 +1035,140 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     return url.absoluteString;
 }
 
-- (void)updateChromeFromCurrentTab {
-    BrowserTab *tab = self.currentTab;
-    WKWebView *webView = tab.webView;
-
+- (void)updateURLField {
     if (!self.urlTextField.isFirstResponder) {
-        self.urlTextField.text = [self displayStringForURL:webView.URL];
+        self.urlTextField.text = [self displayStringForURL:self.currentTab.webView.URL];
     }
+}
+
+- (void)updateNavigationButtons {
+    WKWebView *webView = self.currentTab.webView;
     self.backButton.enabled = webView.canGoBack;
     self.forwardButton.enabled = webView.canGoForward;
+}
 
-    BOOL loading = webView.loading;
-    self.progressView.hidden = !loading;
+- (void)updateProgress {
+    WKWebView *webView = self.currentTab.webView;
+    self.progressView.hidden = !webView.loading;
     [self.progressView setProgress:(float)webView.estimatedProgress animated:NO];
-    [self.reloadButton setImage:[UIImage systemImageNamed:loading ? @"xmark" : @"arrow.clockwise"]
-                       forState:UIControlStateNormal];
+}
 
+- (void)updateLoadingState {
+    WKWebView *webView = self.currentTab.webView;
+    [self updateProgress];
+    [self.reloadButton setImage:[UIImage systemImageNamed:webView.loading ? @"xmark" : @"arrow.clockwise"]
+                       forState:UIControlStateNormal];
+}
+
+- (void)updateChromeFromCurrentTab {
+    [self updateURLField];
+    [self updateNavigationButtons];
+    [self updateLoadingState];
     [self.tabsButton setTitle:[NSString stringWithFormat:@"%lu", (unsigned long)self.tabs.count]
                      forState:UIControlStateNormal];
 }
 
 - (void)rebuildMenu {
     __weak typeof(self) weakSelf = self;
-    NSMutableArray<UIMenuElement *> *items = [NSMutableArray array];
+    BOOL desktop = [[NSUserDefaults standardUserDefaults] boolForKey:@"desktopMode"];
+    BOOL atBottom = [OsmanStyle toolbarAtBottom];
 
-    [items addObject:[UIAction actionWithTitle:@"Yeni Sekme"
-                                         image:[UIImage systemImageNamed:@"plus.square"]
-                                    identifier:nil
-                                       handler:^(UIAction *action) {
+    // 1) Sekmeler
+    UIAction *newTab = [UIAction actionWithTitle:@"Yeni Sekme"
+                                           image:[UIImage systemImageNamed:@"plus.square"]
+                                      identifier:nil
+                                         handler:^(UIAction *action) {
         [weakSelf openNewTabPrivate:NO url:nil select:YES];
-    }]];
+    }];
+    UIAction *newPrivate = [UIAction actionWithTitle:@"Yeni Gizli Sekme"
+                                               image:[UIImage systemImageNamed:@"eye.slash"]
+                                          identifier:nil
+                                             handler:^(UIAction *action) {
+        [weakSelf ensurePrivateAccess:^{
+            [weakSelf openNewTabPrivate:YES url:nil select:YES];
+        }];
+    }];
+    UIMenu *tabsGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[newTab, newPrivate]];
 
-    [items addObject:[UIAction actionWithTitle:@"Yeni Gizli Sekme"
-                                         image:[UIImage systemImageNamed:@"eye.slash"]
-                                    identifier:nil
-                                       handler:^(UIAction *action) {
-        [weakSelf openNewTabPrivate:YES url:nil select:YES];
-    }]];
+    // 2) Görünüm
+    UIAction *desktopAction = [UIAction actionWithTitle:@"Masaüstü Sitesi"
+                                                  image:[UIImage systemImageNamed:@"desktopcomputer"]
+                                             identifier:nil
+                                                handler:^(UIAction *action) {
+        [[NSUserDefaults standardUserDefaults] setBool:!desktop forKey:@"desktopMode"];
+        [weakSelf settingsDidChange:[NSNotification notificationWithName:OsmanSettingsDidChangeNotification
+                                                                  object:nil
+                                                                userInfo:@{@"key": @"desktopMode"}]];
+    }];
+    desktopAction.state = desktop ? UIMenuElementStateOn : UIMenuElementStateOff;
 
-    UIAction *share = [UIAction actionWithTitle:@"Paylaş"
-                                          image:[UIImage systemImageNamed:@"square.and.arrow.up"]
-                                     identifier:nil
-                                        handler:^(UIAction *action) {
+    UIAction *positionAction = [UIAction actionWithTitle:atBottom ? @"Adres Çubuğunu Yukarı Taşı" : @"Adres Çubuğunu Alta Taşı"
+                                                   image:[UIImage systemImageNamed:atBottom ? @"arrow.up.to.line" : @"arrow.down.to.line"]
+                                              identifier:nil
+                                                 handler:^(UIAction *action) {
+        [weakSelf setToolbarAtBottom:!atBottom animated:YES];
+    }];
+    UIMenu *viewGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[desktopAction, positionAction]];
+
+    // 3) Sayfa araçları
+    UIAction *pipAction = [UIAction actionWithTitle:@"Videoyu PiP'e Al"
+                                              image:[UIImage systemImageNamed:@"pip.enter"]
+                                         identifier:nil
+                                            handler:^(UIAction *action) {
+        [weakSelf enterPictureInPicture];
+    }];
+    UIAction *mediaAction = [UIAction actionWithTitle:@"Medya İndirici"
+                                                image:[UIImage systemImageNamed:@"photo.on.rectangle.angled"]
+                                           identifier:nil
+                                              handler:^(UIAction *action) {
+        [weakSelf openMediaDownloader];
+    }];
+    UIAction *shareAction = [UIAction actionWithTitle:@"Paylaş"
+                                                image:[UIImage systemImageNamed:@"square.and.arrow.up"]
+                                           identifier:nil
+                                              handler:^(UIAction *action) {
         [weakSelf shareCurrentPage];
     }];
     NSURL *currentURL = self.currentTab.webView.URL;
-    BOOL canShare = currentURL && ![currentURL.scheme.lowercaseString isEqualToString:@"about"];
-    if (!canShare) share.attributes = UIMenuElementAttributesDisabled;
-    [items addObject:share];
+    BOOL hasPage = currentURL && ![currentURL.scheme.lowercaseString isEqualToString:@"about"];
+    if (!hasPage) {
+        mediaAction.attributes = UIMenuElementAttributesDisabled;
+        shareAction.attributes = UIMenuElementAttributesDisabled;
+    }
+    UIMenu *toolsGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[pipAction, mediaAction, shareAction]];
 
+    // 4) Diğer
+    NSMutableArray<UIMenuElement *> *others = [NSMutableArray array];
     if ([LocalServer shared].running) {
-        [items addObject:[UIAction actionWithTitle:@"Yerel Sunucuyu Aç"
-                                             image:[UIImage systemImageNamed:@"network"]
-                                        identifier:nil
-                                           handler:^(UIAction *action) {
+        [others addObject:[UIAction actionWithTitle:@"Yerel Sunucuyu Aç"
+                                              image:[UIImage systemImageNamed:@"network"]
+                                         identifier:nil
+                                            handler:^(UIAction *action) {
             NSURL *url = [NSURL URLWithString:[[LocalServer shared] loopbackAddressString]];
             [weakSelf openNewTabPrivate:NO url:url select:YES];
         }]];
     }
-
-    [items addObject:[UIAction actionWithTitle:@"Konsol"
-                                         image:[UIImage systemImageNamed:@"terminal"]
-                                    identifier:nil
-                                       handler:^(UIAction *action) {
+    [others addObject:[UIAction actionWithTitle:@"Konsol"
+                                          image:[UIImage systemImageNamed:@"terminal"]
+                                     identifier:nil
+                                        handler:^(UIAction *action) {
         [weakSelf openConsoleTapped];
     }]];
-
-    [items addObject:[UIAction actionWithTitle:@"Geçmiş"
-                                         image:[UIImage systemImageNamed:@"clock"]
-                                    identifier:nil
-                                       handler:^(UIAction *action) {
+    [others addObject:[UIAction actionWithTitle:@"Geçmiş"
+                                          image:[UIImage systemImageNamed:@"clock"]
+                                     identifier:nil
+                                        handler:^(UIAction *action) {
         weakSelf.tabBarController.selectedIndex = 1;
     }]];
-
-    [items addObject:[UIAction actionWithTitle:@"İndirilenler"
-                                         image:[UIImage systemImageNamed:@"arrow.down.circle"]
-                                    identifier:nil
-                                       handler:^(UIAction *action) {
+    [others addObject:[UIAction actionWithTitle:@"İndirilenler"
+                                          image:[UIImage systemImageNamed:@"arrow.down.circle"]
+                                     identifier:nil
+                                        handler:^(UIAction *action) {
         weakSelf.tabBarController.selectedIndex = 2;
     }]];
+    UIMenu *othersGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:others];
 
-    self.menuButton.menu = [UIMenu menuWithChildren:items];
+    self.menuButton.menu = [UIMenu menuWithChildren:@[tabsGroup, viewGroup, toolsGroup, othersGroup]];
 }
 
 #pragma mark - Dışarıdan adres açma
@@ -725,22 +1197,12 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     }
 }
 
-#pragma mark - Arama motoru ve URL yükleme
-
-- (NSString *)searchQueryTemplate {
-    NSString *engine = [[NSUserDefaults standardUserDefaults] stringForKey:@"searchEngine"];
-    if ([engine isEqualToString:@"DuckDuckGo"]) {
-        return @"https://duckduckgo.com/?q=%@";
-    } else if ([engine isEqualToString:@"Bing"]) {
-        return @"https://www.bing.com/search?q=%@";
-    }
-    return @"https://www.google.com/search?q=%@";
-}
+#pragma mark - URL yükleme
 
 - (NSURL *)searchURLForQuery:(NSString *)query {
     NSString *encoded = [query stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]];
-    NSString *urlString = [NSString stringWithFormat:[self searchQueryTemplate], encoded ?: @""];
-    return [NSURL URLWithString:urlString];
+    NSString *template = [SearchEngine queryTemplateForName:[SearchEngine currentName]];
+    return [NSURL URLWithString:[NSString stringWithFormat:template, encoded ?: @""]];
 }
 
 - (void)loadInputString:(NSString *)rawInput {
@@ -839,6 +1301,54 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     [self presentViewController:self.consoleVC animated:YES completion:nil];
 }
 
+#pragma mark - Picture-in-Picture
+
+- (void)enterPictureInPicture {
+    WKWebView *webView = self.currentTab.webView;
+    if (!webView) return;
+
+    [webView evaluateJavaScript:EnterPiPSource() completionHandler:^(id result, NSError *error) {
+        NSString *status = [result isKindOfClass:[NSString class]] ? result : @"";
+        if ([status isEqualToString:@"no-video"]) {
+            [self showToast:@"Bu sayfada video bulunamadı"];
+        } else if ([status isEqualToString:@"unsupported"] || error) {
+            [self showToast:@"Bu video Picture-in-Picture'ı desteklemiyor"];
+        }
+    }];
+}
+
+#pragma mark - Medya indirici
+
+- (void)openMediaDownloader {
+    WKWebView *webView = self.currentTab.webView;
+    NSURL *pageURL = webView.URL;
+    if (!webView || !pageURL || [pageURL.scheme.lowercaseString isEqualToString:@"about"] || self.presentedViewController) {
+        return;
+    }
+
+    [self showToast:@"Sayfa taranıyor…"];
+    [webView evaluateJavaScript:MediaScanSource() completionHandler:^(id result, NSError *error) {
+        NSArray<NSDictionary *> *items = @[];
+        if ([result isKindOfClass:[NSString class]]) {
+            NSData *data = [(NSString *)result dataUsingEncoding:NSUTF8StringEncoding];
+            id parsed = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+            if ([parsed isKindOfClass:[NSArray class]]) items = parsed;
+        }
+
+        [webView.configuration.websiteDataStore.httpCookieStore getAllCookies:^(NSArray<NSHTTPCookie *> *cookies) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self.presentedViewController) return;
+                MediaDownloaderViewController *vc = [[MediaDownloaderViewController alloc] initWithItems:items
+                                                                                                 pageURL:pageURL
+                                                                                                 cookies:cookies];
+                UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+                nav.modalPresentationStyle = UIModalPresentationPageSheet;
+                [self presentViewController:nav animated:YES completion:nil];
+            });
+        }];
+    }];
+}
+
 #pragma mark - TabSwitcherDelegate
 
 - (NSArray<BrowserTab *> *)tabsForSwitcher {
@@ -849,8 +1359,19 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     return self.currentIndex;
 }
 
+- (BOOL)tabSwitcherShouldHidePrivateContent {
+    return [self privateLockActive] && !self.privateUnlocked;
+}
+
 - (void)tabSwitcherDidSelectTabAtIndex:(NSInteger)index {
-    [self selectTabAtIndex:index];
+    if (index < 0 || index >= (NSInteger)self.tabs.count) return;
+    if (self.tabs[index].isPrivate) {
+        [self ensurePrivateAccess:^{
+            [self selectTabAtIndex:index];
+        }];
+    } else {
+        [self selectTabAtIndex:index];
+    }
 }
 
 - (void)tabSwitcherDidCloseTabAtIndex:(NSInteger)index {
@@ -858,7 +1379,13 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
 }
 
 - (void)tabSwitcherDidRequestNewTabPrivate:(BOOL)isPrivate {
-    [self openNewTabPrivate:isPrivate url:nil select:YES];
+    if (isPrivate) {
+        [self ensurePrivateAccess:^{
+            [self openNewTabPrivate:YES url:nil select:YES];
+        }];
+    } else {
+        [self openNewTabPrivate:NO url:nil select:YES];
+    }
 }
 
 #pragma mark - İndirme bildirimleri
@@ -889,20 +1416,32 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
 
     if ([keyPath isEqualToString:@"title"]) {
         tab.title = tab.webView.title;
+        return;
     }
-    if (tab == self.currentTab) {
-        [self updateChromeFromCurrentTab];
-        if ([keyPath isEqualToString:@"URL"]) {
-            [self rebuildMenu];
-        }
+    if (tab != self.currentTab) return;
+
+    // Her değişiklikte yalnızca ilgili parçayı güncelle (kasmayı önler)
+    if ([keyPath isEqualToString:@"estimatedProgress"]) {
+        [self updateProgress];
+    } else if ([keyPath isEqualToString:@"loading"]) {
+        [self updateLoadingState];
+    } else if ([keyPath isEqualToString:@"URL"]) {
+        [self updateURLField];
+        [self updateNavigationButtons];
+        [self rebuildMenu];
+    } else {
+        [self updateNavigationButtons];
     }
 }
 
 #pragma mark - WKNavigationDelegate
 
-- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction decisionHandler:(void (^)(WKNavigationActionPolicy))decisionHandler {
+- (void)webView:(WKWebView *)webView decidePolicyForNavigationAction:(WKNavigationAction *)navigationAction preferences:(WKWebpagePreferences *)preferences decisionHandler:(void (^)(WKNavigationActionPolicy, WKWebpagePreferences *))decisionHandler {
+    BOOL desktop = [[NSUserDefaults standardUserDefaults] boolForKey:@"desktopMode"];
+    preferences.preferredContentMode = desktop ? WKContentModeDesktop : WKContentModeRecommended;
+
     if (navigationAction.shouldPerformDownload) {
-        decisionHandler(WKNavigationActionPolicyDownload);
+        decisionHandler(WKNavigationActionPolicyDownload, preferences);
         return;
     }
 
@@ -911,10 +1450,10 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     NSArray<NSString *> *externalSchemes = @[@"tel", @"mailto", @"sms", @"facetime", @"itms-apps", @"itms-appss"];
     if (scheme && [externalSchemes containsObject:scheme]) {
         [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
-        decisionHandler(WKNavigationActionPolicyCancel);
+        decisionHandler(WKNavigationActionPolicyCancel, preferences);
         return;
     }
-    decisionHandler(WKNavigationActionPolicyAllow);
+    decisionHandler(WKNavigationActionPolicyAllow, preferences);
 }
 
 - (void)webView:(WKWebView *)webView decidePolicyForNavigationResponse:(WKNavigationResponse *)navigationResponse decisionHandler:(void (^)(WKNavigationResponsePolicy))decisionHandler {
@@ -948,7 +1487,8 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
 - (void)webView:(WKWebView *)webView didCommitNavigation:(WKNavigation *)navigation {
     BrowserTab *tab = [self tabForWebView:webView];
     if (tab == self.currentTab) {
-        [self updateChromeFromCurrentTab];
+        [self updateURLField];
+        [self updateNavigationButtons];
     }
 }
 
@@ -964,10 +1504,14 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
     }
     if (tab == self.currentTab) {
         [self updateChromeFromCurrentTab];
+        [self hideTransitionOverlay];
     }
 }
 
 - (void)webView:(WKWebView *)webView didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error {
+    if ([self tabForWebView:webView] == self.currentTab) {
+        [self hideTransitionOverlay];
+    }
     if (error.code == NSURLErrorCancelled) return;
     // "Download'a dönüştü" gibi WebKit iç hatalarını yok say
     if ([error.domain isEqualToString:@"WebKitErrorDomain"] && error.code == 102) return;
@@ -1068,6 +1612,17 @@ static NSArray<NSString *> *TabObservedKeyPaths(void) {
 
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
+    // Video PiP durumu
+    if ([message.name isEqualToString:@"pipState"]) {
+        BrowserTab *tab = [self tabForWebView:message.webView];
+        if (!tab) return;
+        tab.pipActive = [message.body boolValue];
+        if (!tab.pipActive && tab != self.currentTab) {
+            [tab.webView removeFromSuperview];
+        }
+        return;
+    }
+
     // Konsola yalnızca açık sekmenin logları yazılır
     if (message.webView != self.currentTab.webView) return;
 

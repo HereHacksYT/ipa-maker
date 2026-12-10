@@ -1,8 +1,11 @@
 #import "SettingsViewController.h"
 #import "AppDelegate.h"
+#import "AppLock.h"
+#import "DataReset.h"
 #import "HistoryManager.h"
 #import "LocalServer.h"
 #import "RootTabBarController.h"
+#import "SearchEngine.h"
 #import "UIStyle.h"
 #import <WebKit/WebKit.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -13,18 +16,35 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
     SettingsSectionSearch,
     SettingsSectionBrowser,
     SettingsSectionPrivacy,
+    SettingsSectionSecurity,
     SettingsSectionServer,
     SettingsSectionAbout,
     SettingsSectionDeveloper,
+    SettingsSectionDanger,
     SettingsSectionCount
 };
 
 static const NSInteger kPortFieldTag = 99;
 
+// Anahtar (UISwitch) etiketi -> ayar anahtarı
+static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
+    return @{
+        @0: @"historyEnabled",
+        @1: @"saveGoogleAccount",
+        @2: @"adBlockEnabled",
+        @3: @"keepScreenOn",
+        @5: @"desktopMode",
+        @6: @"backgroundAudio",
+        @7: @"addressBarBottom",
+        @10: @"appLockEnabled",
+        @11: @"appLockOnReturn",
+        @12: @"privateLockEnabled"
+    };
+}
+
 @interface SettingsViewController () <UITextFieldDelegate, UIDocumentPickerDelegate>
 
 @property (nonatomic, strong) NSArray<NSDictionary *> *presetColors;
-@property (nonatomic, strong) NSArray<NSString *> *searchEngines;
 
 // RGB ayar hücresi
 @property (nonatomic, strong) UIView *rgbPreview;
@@ -50,15 +70,17 @@ static const NSInteger kPortFieldTag = 99;
         @{@"name": @"Turuncu", @"hex": @"#FF9500"},
         @{@"name": @"Gümüş",   @"hex": @"#C7C7CC"}
     ];
-
-    // Desteklenen arama motorları
-    self.searchEngines = @[@"Google", @"DuckDuckGo", @"Bing"];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    // Sunucu durumu / IP adresi değişmiş olabilir
-    [self.tableView reloadData];
+    // Menüden değişmiş olabilecek bölümleri yenile (tüm tabloyu çizmek yerine)
+    NSMutableIndexSet *sections = [NSMutableIndexSet indexSet];
+    [sections addIndex:SettingsSectionSearch];
+    [sections addIndex:SettingsSectionBrowser];
+    [sections addIndex:SettingsSectionSecurity];
+    [sections addIndex:SettingsSectionServer];
+    [self.tableView reloadSections:sections withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (UIColor *)currentAccentColor {
@@ -96,9 +118,11 @@ static const NSInteger kPortFieldTag = 99;
         case SettingsSectionSearch:     return @"Arama Motoru";
         case SettingsSectionBrowser:    return @"Tarayıcı";
         case SettingsSectionPrivacy:    return @"Gizlilik ve Hesap";
+        case SettingsSectionSecurity:   return @"Güvenlik ve Kilit";
         case SettingsSectionServer:     return @"Yerel Sunucu";
         case SettingsSectionAbout:      return @"Hakkında";
         case SettingsSectionDeveloper:  return @"Geliştirici";
+        case SettingsSectionDanger:     return @"Tehlikeli Bölge";
         default: return nil;
     }
 }
@@ -107,12 +131,18 @@ static const NSInteger kPortFieldTag = 99;
     switch (section) {
         case SettingsSectionAppearance:
             return @"Arayüz stilini seç. OsmanBrowser logoya uygun siyah/gümüş görünümdür. Tema rengini R, G, B değerleriyle (0–255) ayarla; örnek: 0,255,0 yeşildir (#00FF00 da olur).";
+        case SettingsSectionSearch:
+            return @"Arama motorunu değiştirince tarayıcı o motorun ana sayfasını açar.";
         case SettingsSectionBrowser:
-            return @"Ekranı Açık Tut açıkken uygulama öndeyken telefon kendiliğinden kararmaz. Varsayılan tarayıcı seçeneği Ayarlar'da görünmüyorsa kurulum yöntemin bu yetkiye izin vermiyordur (TrollStore veya jailbreak gerekir).";
+            return @"Masaüstü Modu siteye kendini Mac olarak tanıtır ve dokunmatik algısını kapatır. Arka Planda Ses açıkken müzik, başka uygulamaya geçsen veya ekranı kilitlesen de devam eder (YouTube gibi bazı siteler masaüstü modunda daha iyi çalışır). Varsayılan tarayıcı seçeneği Ayarlar'da görünmüyorsa kurulum yöntemin bu yetkiye izin vermiyordur (TrollStore veya jailbreak gerekir).";
         case SettingsSectionPrivacy:
             return @"Google Hesabını Kaydet açıkken giriş yaptığın oturumlar uygulama kapansa da korunur. Kapalıyken gizli oturum kullanılır. Şifreler uygulama tarafından okunmaz veya saklanmaz. Gizli sekmeler her zaman geçmişe yazılmaz.";
+        case SettingsSectionSecurity:
+            return @"Kilitler Face ID, Touch ID veya cihaz şifreni kullanır. Kilidi açmak ya da kapatmak için kimliğini doğrulaman gerekir.";
         case SettingsSectionServer:
             return @"Dosyalar Dosyalar › OsmanBrowser › Sites klasöründen sunulur; index.html varsa otomatik açılır. iOS uygulama arka plandayken sunucuyu durdurur, yani yalnızca uygulama açıkken çalışır.";
+        case SettingsSectionDanger:
+            return @"Geçmiş, çerezler (hesapların), indirilenler, önbellek ve tüm ayarlar silinir. Yerel sunucu dosyaların (Sites klasörü) silinmez.";
         default:
             return nil;
     }
@@ -122,11 +152,13 @@ static const NSInteger kPortFieldTag = 99;
     switch (section) {
         case SettingsSectionAppearance: return 5; // başlık, hazır renkler, RGB sliderları, RGB yazı alanı, arayüz stili
         case SettingsSectionSearch:     return 1;
-        case SettingsSectionBrowser:    return 2; // ekranı açık tut, varsayılan tarayıcı
+        case SettingsSectionBrowser:    return 5; // ekranı açık tut, masaüstü modu, arka plan sesi, adres çubuğu altta, varsayılan tarayıcı
         case SettingsSectionPrivacy:    return 5; // 3 anahtar + geçmişi temizle + oturum verilerini sil
+        case SettingsSectionSecurity:   return 3; // uygulama kilidi, arka plandan dönünce, gizli sekme kilidi
         case SettingsSectionServer:     return 5; // anahtar, adres, port, dosya ekle, klasörü aç
         case SettingsSectionAbout:      return 3;
         case SettingsSectionDeveloper:  return 1;
+        case SettingsSectionDanger:     return 1;
         default: return 0;
     }
 }
@@ -154,41 +186,68 @@ static const NSInteger kPortFieldTag = 99;
             return [self searchEngineCell];
 
         case SettingsSectionBrowser:
-            if (indexPath.row == 0) {
-                return [self switchCellWithTitle:@"Ekranı Açık Tut"
-                                        subtitle:@"Açıkken telefon kendiliğinden kararmaz"
-                                             key:@"keepScreenOn"
-                                             tag:3
-                                          accent:accent];
-            } else {
-                UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-                cell.textLabel.text = @"Varsayılan Tarayıcı Yap";
-                cell.textLabel.textColor = accent;
-                cell.detailTextLabel.text = @"Ayarlar › OsmanBrowser › Varsayılan Tarayıcı Uygulaması";
-                cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
-                cell.detailTextLabel.numberOfLines = 0;
-                return cell;
+            switch (indexPath.row) {
+                case 0:
+                    return [self switchCellWithTitle:@"Ekranı Açık Tut"
+                                            subtitle:@"Açıkken telefon kendiliğinden kararmaz"
+                                                 tag:3 accent:accent];
+                case 1:
+                    return [self switchCellWithTitle:@"Masaüstü Modu"
+                                            subtitle:@"Siteye Mac bilgisayar olarak tanıtır"
+                                                 tag:5 accent:accent];
+                case 2:
+                    return [self switchCellWithTitle:@"Arka Planda Ses"
+                                            subtitle:@"Başka uygulamaya geçsen de ses kesilmez"
+                                                 tag:6 accent:accent];
+                case 3:
+                    return [self switchCellWithTitle:@"Adres Çubuğu Altta"
+                                            subtitle:@"Tek elle kullanım için araç çubuğunu aşağı alır"
+                                                 tag:7 accent:accent];
+                default: {
+                    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+                    cell.textLabel.text = @"Varsayılan Tarayıcı Yap";
+                    cell.textLabel.textColor = accent;
+                    cell.detailTextLabel.text = @"Ayarlar › OsmanBrowser › Varsayılan Tarayıcı Uygulaması";
+                    cell.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+                    cell.detailTextLabel.numberOfLines = 0;
+                    return cell;
+                }
             }
 
         case SettingsSectionPrivacy:
             if (indexPath.row == 0) {
                 return [self switchCellWithTitle:@"Geçmişi Kaydet"
                                         subtitle:@"Ziyaret edilen sayfalar Geçmiş sekmesinde listelenir"
-                                             key:@"historyEnabled" tag:0 accent:accent];
+                                             tag:0 accent:accent];
             } else if (indexPath.row == 1) {
                 return [self switchCellWithTitle:@"Google Hesabını Kaydet"
                                         subtitle:@"Açıkken oturumun uygulama kapansa da korunur"
-                                             key:@"saveGoogleAccount" tag:1 accent:accent];
+                                             tag:1 accent:accent];
             } else if (indexPath.row == 2) {
                 return [self switchCellWithTitle:@"Reklam Engelleyici"
                                         subtitle:@"Bilinen reklam ve izleyici adreslerini engeller"
-                                             key:@"adBlockEnabled" tag:2 accent:accent];
+                                             tag:2 accent:accent];
             } else {
                 UITableViewCell *cell = [self plainCell];
                 cell.selectionStyle = UITableViewCellSelectionStyleDefault;
                 cell.textLabel.textColor = [UIColor systemRedColor];
                 cell.textLabel.text = (indexPath.row == 3) ? @"Geçmişi Temizle" : @"Oturum Verilerini Sil (Çerez, Önbellek)";
                 return cell;
+            }
+
+        case SettingsSectionSecurity:
+            if (indexPath.row == 0) {
+                return [self switchCellWithTitle:@"Uygulama Kilidi"
+                                        subtitle:@"Açılışta Face ID / Touch ID / şifre ister"
+                                             tag:10 accent:accent];
+            } else if (indexPath.row == 1) {
+                return [self switchCellWithTitle:@"Arka Plandan Dönünce Kilitle"
+                                        subtitle:@"Uygulamaya geri dönünce yeniden doğrulama ister"
+                                             tag:11 accent:accent];
+            } else {
+                return [self switchCellWithTitle:@"Gizli Sekmeleri Kilitle"
+                                        subtitle:@"Gizli sekmeye geçerken kimlik doğrulaması ister"
+                                             tag:12 accent:accent];
             }
 
         case SettingsSectionServer:
@@ -203,8 +262,18 @@ static const NSInteger kPortFieldTag = 99;
                 cell.textLabel.font = [UIFont boldSystemFontOfSize:17];
                 cell.textLabel.textColor = accent;
             } else {
-                cell.textLabel.text = @"Sürüm: 3.0.0";
+                cell.textLabel.text = @"Sürüm: 4.0.0";
             }
+            return cell;
+        }
+
+        case SettingsSectionDanger: {
+            UITableViewCell *cell = [self plainCell];
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.textLabel.text = @"Tüm Verileri Sil";
+            cell.textLabel.textColor = [UIColor systemRedColor];
+            cell.textLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold];
+            cell.textLabel.textAlignment = NSTextAlignmentCenter;
             return cell;
         }
 
@@ -229,9 +298,10 @@ static const NSInteger kPortFieldTag = 99;
 
 - (UITableViewCell *)switchCellWithTitle:(NSString *)title
                                 subtitle:(NSString *)subtitle
-                                     key:(NSString *)key
                                      tag:(NSInteger)tag
                                   accent:(UIColor *)accent {
+    NSString *key = SwitchKeys()[@(tag)];
+
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.textLabel.text = title;
@@ -248,25 +318,30 @@ static const NSInteger kPortFieldTag = 99;
     return cell;
 }
 
+// Arama motoru: menü ile seçim
 - (UITableViewCell *)searchEngineCell {
     UITableViewCell *cell = [self plainCell];
+    cell.textLabel.text = @"Arama Motoru";
 
-    UISegmentedControl *engineControl = [[UISegmentedControl alloc] initWithItems:self.searchEngines];
-    engineControl.translatesAutoresizingMaskIntoConstraints = NO;
+    NSString *current = [SearchEngine currentName];
+    __weak typeof(self) weakSelf = self;
+    NSMutableArray<UIAction *> *actions = [NSMutableArray array];
+    for (NSString *name in [SearchEngine allNames]) {
+        UIAction *action = [UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *a) {
+            [weakSelf searchEngineSelected:name];
+        }];
+        action.state = [name isEqualToString:current] ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [actions addObject:action];
+    }
 
-    NSString *currentEngine = [[NSUserDefaults standardUserDefaults] stringForKey:@"searchEngine"];
-    NSInteger selectedIdx = [self.searchEngines indexOfObject:currentEngine];
-    engineControl.selectedSegmentIndex = (selectedIdx != NSNotFound) ? selectedIdx : 0;
-
-    [engineControl addTarget:self action:@selector(searchEngineChanged:) forControlEvents:UIControlEventValueChanged];
-    [cell.contentView addSubview:engineControl];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [engineControl.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:10],
-        [engineControl.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-10],
-        [engineControl.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
-        [engineControl.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16]
-    ]];
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    button.frame = CGRectMake(0, 0, 150, 32);
+    button.contentHorizontalAlignment = UIControlContentHorizontalAlignmentRight;
+    [button setTitle:[NSString stringWithFormat:@"%@  ⌄", current] forState:UIControlStateNormal];
+    button.titleLabel.font = [UIFont systemFontOfSize:17 weight:UIFontWeightMedium];
+    button.menu = [UIMenu menuWithChildren:actions];
+    button.showsMenuAsPrimaryAction = YES;
+    cell.accessoryView = button;
     return cell;
 }
 
@@ -629,29 +704,62 @@ static const NSInteger kPortFieldTag = 99;
     [self.tableView reloadData];
 }
 
-- (void)searchEngineChanged:(UISegmentedControl *)sender {
-    NSInteger idx = sender.selectedSegmentIndex;
-    if (idx >= 0 && idx < (NSInteger)self.searchEngines.count) {
-        [[NSUserDefaults standardUserDefaults] setObject:self.searchEngines[idx] forKey:@"searchEngine"];
-    }
+- (void)searchEngineSelected:(NSString *)name {
+    if ([name isEqualToString:[SearchEngine currentName]]) return;
+
+    [[NSUserDefaults standardUserDefaults] setObject:name forKey:@"searchEngine"];
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:SettingsSectionSearch]
+                  withRowAnimation:UITableViewRowAnimationNone];
+    // Kök denetleyici animasyonla Tarayıcı sekmesine geçer, tarayıcı yeni motorun sayfasını açar
+    [self postSettingsChangeForKey:@"searchEngine"];
 }
 
 - (void)uiStyleChanged:(UISegmentedControl *)sender {
     OsmanUIStyle style = (OsmanUIStyle)sender.selectedSegmentIndex;
-    [[NSUserDefaults standardUserDefaults] setObject:[OsmanStyle keyForStyle:style] forKey:@"uiStyle"];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:[OsmanStyle keyForStyle:style] forKey:@"uiStyle"];
+
+    // Safari stili adres çubuğunu aşağı alır (menüden yine değiştirilebilir)
+    if (style == OsmanUIStyleSafari) {
+        [defaults setBool:YES forKey:@"addressBarBottom"];
+    }
     [self postSettingsChangeForKey:@"uiStyle"];
 }
 
 - (void)switchChanged:(UISwitch *)sender {
-    // tag -> ayar anahtarı
-    NSArray<NSString *> *keys = @[@"historyEnabled", @"saveGoogleAccount", @"adBlockEnabled", @"keepScreenOn"];
-    if (sender.tag < 0 || sender.tag >= (NSInteger)keys.count) return;
+    NSString *key = SwitchKeys()[@(sender.tag)];
+    if (!key) return;
 
-    NSString *key = keys[sender.tag];
+    // Kilit ayarları kimlik doğrulaması gerektirir
+    if ([@[@"appLockEnabled", @"appLockOnReturn", @"privateLockEnabled"] containsObject:key]) {
+        [self handleLockSwitch:sender key:key];
+        return;
+    }
+
     [[NSUserDefaults standardUserDefaults] setBool:sender.isOn forKey:key];
-
-    // Tarayıcı / uygulama bu bildirimle gerekli güncellemeyi yapar
     [self postSettingsChangeForKey:key];
+}
+
+- (void)handleLockSwitch:(UISwitch *)sender key:(NSString *)key {
+    BOOL newValue = sender.isOn;
+
+    if (![AppLock canAuthenticate]) {
+        [sender setOn:!newValue animated:YES];
+        [self showMessage:@"Kilit Kullanılamıyor"
+                     text:@"Bu cihazda Face ID / Touch ID veya şifre ayarlı değil. Önce iPhone Ayarları'ndan bir şifre belirle."];
+        return;
+    }
+
+    NSString *reason = newValue ? @"Kilidi etkinleştirmek için kimliğini doğrula"
+                                : @"Kilidi kapatmak için kimliğini doğrula";
+    [[AppLock shared] authenticateWithReason:reason completion:^(BOOL success) {
+        if (success) {
+            [[NSUserDefaults standardUserDefaults] setBool:newValue forKey:key];
+            [self postSettingsChangeForKey:key];
+        } else {
+            [sender setOn:!newValue animated:YES];
+        }
+    }];
 }
 
 - (void)serverSwitchChanged:(UISwitch *)sender {
@@ -681,7 +789,7 @@ static const NSInteger kPortFieldTag = 99;
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
 
-    if (indexPath.section == SettingsSectionBrowser && indexPath.row == 1) {
+    if (indexPath.section == SettingsSectionBrowser && indexPath.row == 4) {
         NSURL *url = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
         [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
         return;
@@ -723,6 +831,53 @@ static const NSInteger kPortFieldTag = 99;
         } else if (indexPath.row == 4) {
             [self openDocumentsInFiles];
         }
+        return;
+    }
+
+    if (indexPath.section == SettingsSectionDanger) {
+        [self startWipeFlow];
+    }
+}
+
+#pragma mark - Tüm verileri sil (çift onay)
+
+- (void)startWipeFlow {
+    UIAlertController *first = [UIAlertController alertControllerWithTitle:@"Tüm Veriler Silinsin mi?"
+                                                                   message:@"Geçmiş, çerezler (hesapların), indirilenler, önbellek ve tüm ayarlar silinecek. Bu işlem geri alınamaz."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [first addAction:[UIAlertAction actionWithTitle:@"Vazgeç" style:UIAlertActionStyleCancel handler:nil]];
+    [first addAction:[UIAlertAction actionWithTitle:@"Devam Et" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [self presentSecondWipeConfirmation];
+    }]];
+    [self presentViewController:first animated:YES completion:nil];
+}
+
+- (void)presentSecondWipeConfirmation {
+    UIAlertController *second = [UIAlertController alertControllerWithTitle:@"Son Uyarı"
+                                                                    message:@"Emin misin? OsmanBrowser ilk kurulduğu haline dönecek ve silinenler geri getirilemeyecek. (Yerel sunucu dosyaların silinmez.)"
+                                                             preferredStyle:UIAlertControllerStyleAlert];
+    [second addAction:[UIAlertAction actionWithTitle:@"Vazgeç" style:UIAlertActionStyleCancel handler:nil]];
+    [second addAction:[UIAlertAction actionWithTitle:@"Her Şeyi Sil" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [self performWipe];
+    }]];
+    [self presentViewController:second animated:YES completion:nil];
+}
+
+- (void)performWipe {
+    void (^run)(void) = ^{
+        [DataReset resetEverythingWithCompletion:^{
+            [self.tableView reloadData];
+            [self showMessage:@"Sıfırlandı" text:@"Tüm veriler silindi ve ayarlar ilk kurulumdaki haline döndü."];
+        }];
+    };
+
+    // Kilit açıksa silmeden önce kimlik doğrula
+    if ([AppLock anyLockEnabled] && [AppLock canAuthenticate]) {
+        [[AppLock shared] authenticateWithReason:@"Tüm verileri silmek için kimliğini doğrula" completion:^(BOOL success) {
+            if (success) run();
+        }];
+    } else {
+        run();
     }
 }
 

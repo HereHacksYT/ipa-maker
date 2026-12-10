@@ -5,6 +5,7 @@
 #import "SettingsViewController.h"
 #import "AppDelegate.h"
 #import "UIStyle.h"
+#import "DataReset.h"
 
 @interface RootTabBarController ()
 @property (nonatomic, strong) BrowserViewController *browserVC;
@@ -63,10 +64,9 @@
 
     [self applyUIStyle];
 
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(settingsDidChange:)
-                                                 name:OsmanSettingsDidChangeNotification
-                                               object:nil];
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserver:self selector:@selector(settingsDidChange:) name:OsmanSettingsDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(dataDidReset:) name:OsmanDataDidResetNotification object:nil];
 }
 
 #pragma mark - Dışarıdan bağlantı
@@ -81,9 +81,21 @@
 #pragma mark - Arayüz stili
 
 - (void)settingsDidChange:(NSNotification *)note {
-    if ([note.userInfo[@"key"] isEqualToString:@"uiStyle"]) {
+    NSString *key = note.userInfo[@"key"];
+    if ([key isEqualToString:@"uiStyle"]) {
         [self applyUIStyle];
+    } else if ([key isEqualToString:@"searchEngine"] && self.selectedIndex != 0) {
+        // Arama motoru değişince animasyonla Tarayıcı sekmesine geç; sayfayı tarayıcı yeniler
+        [UIView transitionWithView:self.view
+                          duration:0.45
+                           options:UIViewAnimationOptionTransitionCrossDissolve
+                        animations:^{ self.selectedIndex = 0; }
+                        completion:nil];
     }
+}
+
+- (void)dataDidReset:(NSNotification *)note {
+    [self applyUIStyle];
 }
 
 // Osman stilinde sekme çubuğu ve diğer ekranlar koyu / gümüş çizilir

@@ -91,6 +91,18 @@ static void *kProgressContext = &kProgressContext;
     }];
 }
 
+- (void)cancelAllDownloads {
+    for (DownloadItem *item in [self.items copy]) {
+        [self cancelItem:item];
+    }
+}
+
++ (NSURL *)uniqueDestinationForFilename:(NSString *)filename {
+    DownloadManager *manager = [self shared];
+    NSString *clean = [manager sanitizedFilename:filename ?: @"indirme"];
+    return [manager uniqueURLInDirectory:[self downloadsDirectory] forFilename:clean];
+}
+
 - (void)cleanupItem:(DownloadItem *)item removePartialFile:(BOOL)removeFile {
     if (![self.items containsObject:item]) return;
     [self stopObserving:item];

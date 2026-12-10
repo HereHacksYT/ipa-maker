@@ -42,6 +42,10 @@
 }
 
 - (void)reloadHistory {
+    // Görünür değilken yeniden çizme; viewWillAppear zaten yeniler
+    if (self.isViewLoaded && self.view.window == nil && self.entries) {
+        return;
+    }
     self.entries = [[HistoryManager shared] entries];
 
     if (self.entries.count == 0) {

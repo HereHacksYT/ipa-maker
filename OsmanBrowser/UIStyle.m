@@ -23,7 +23,8 @@
 }
 
 + (BOOL)toolbarAtBottom {
-    return [self current] == OsmanUIStyleSafari;
+    // Stilden bağımsız: menüden veya Ayarlar'dan değiştirilir
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"addressBarBottom"];
 }
 
 + (UIColor *)chromeBackgroundColor {

@@ -3,7 +3,7 @@
 typedef NS_ENUM(NSInteger, OsmanUIStyle) {
     OsmanUIStyleOsman = 0,    // Logoya uygun siyah / gümüş özel arayüz (varsayılan)
     OsmanUIStyleClassic = 1,  // Sistem renkleri, üstte adres çubuğu
-    OsmanUIStyleSafari = 2    // Sistem renkleri, altta adres çubuğu
+    OsmanUIStyleSafari = 2    // Sistem renkleri (gri tonlu), Safari benzeri
 };
 
 @interface OsmanStyle : NSObject
@@ -13,7 +13,7 @@ typedef NS_ENUM(NSInteger, OsmanUIStyle) {
 
 // Osman stilinde araç çubuğu / sekmeler koyu çizilir
 + (BOOL)usesDarkChrome;
-// Safari stilinde adres çubuğu altta olur
+// Adres çubuğu altta mı? ("addressBarBottom" ayarı)
 + (BOOL)toolbarAtBottom;
 
 + (UIColor *)chromeBackgroundColor;

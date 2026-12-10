@@ -1,13 +1,20 @@
 #import "AppDelegate.h"
 #import "RootTabBarController.h"
 #import "LocalServer.h"
+#import "AppLock.h"
+#import "HistoryManager.h"
+#import "DataReset.h"
+#import <AVFoundation/AVFoundation.h>
 
 NSString * const OsmanSettingsDidChangeNotification = @"OsmanBrowserSettingsDidChange";
 
+@interface AppDelegate ()
+@property (nonatomic, assign) BOOL needsRelock;
+@end
+
 @implementation AppDelegate
 
-- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
-    // Varsayılan ayarları ilk açılışta tanımla
++ (void)registerDefaultSettings {
     NSDictionary *defaults = @{
         @"accentColorHex": @"#007AFF",
         @"searchEngine": @"Google",
@@ -17,9 +24,19 @@ NSString * const OsmanSettingsDidChangeNotification = @"OsmanBrowserSettingsDidC
         @"uiStyle": @"osman",
         @"keepScreenOn": @NO,
         @"localServerEnabled": @NO,
-        @"localServerPort": @8080
+        @"localServerPort": @8080,
+        @"desktopMode": @NO,
+        @"backgroundAudio": @YES,
+        @"addressBarBottom": @NO,
+        @"appLockEnabled": @NO,
+        @"appLockOnReturn": @YES,
+        @"privateLockEnabled": @NO
     };
     [[NSUserDefaults standardUserDefaults] registerDefaults:defaults];
+}
+
+- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    [AppDelegate registerDefaultSettings];
 
     // Ana pencereyi oluştur ve kök denetleyiciyi ata
     self.window = [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
@@ -33,9 +50,10 @@ NSString * const OsmanSettingsDidChangeNotification = @"OsmanBrowserSettingsDidC
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserver:self selector:@selector(applySavedAccentColor) name:@"OsmanBrowserAccentColorDidChange" object:nil];
     [center addObserver:self selector:@selector(settingsDidChange:) name:OsmanSettingsDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(dataDidReset:) name:OsmanDataDidResetNotification object:nil];
 
-    // Ekranı açık tut ayarı
     [self applyIdleTimer];
+    [self configureAudioSession];
 
     // Yerel sunucu açık bırakıldıysa başlat
     NSUserDefaults *userDefaults = [NSUserDefaults standardUserDefaults];
@@ -45,7 +63,39 @@ NSString * const OsmanSettingsDidChangeNotification = @"OsmanBrowserSettingsDidC
     }
 
     [self.window makeKeyAndVisible];
+
+    // Uygulama kilidi: açılışta kimlik doğrulaması iste
+    if ([userDefaults boolForKey:@"appLockEnabled"] && [AppLock canAuthenticate]) {
+        [[AppLock shared] lockWindow:self.window];
+    }
     return YES;
+}
+
+#pragma mark - Yaşam döngüsü
+
+- (void)applicationWillResignActive:(UIApplication *)application {
+    // Face ID penceresi açılırken tetiklenen olayları yok say
+    if ([AppLock shared].authenticating) return;
+
+    // Uygulama değiştiricide içerik görünmesin
+    if ([AppLock anyLockEnabled]) {
+        [[AppLock shared] showCoverInWindow:self.window];
+    }
+}
+
+- (void)applicationDidEnterBackground:(UIApplication *)application {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    self.needsRelock = [defaults boolForKey:@"appLockEnabled"]
+                    && [defaults boolForKey:@"appLockOnReturn"]
+                    && [AppLock canAuthenticate];
+
+    // Geçmişi hemen diske yaz
+    [[HistoryManager shared] flush];
+
+    // Arka planda soket askıya alınır; temiz kapat, öne gelince yeniden açılır
+    if ([LocalServer shared].running) {
+        [[LocalServer shared] stop];
+    }
 }
 
 - (void)applicationDidBecomeActive:(UIApplication *)application {
@@ -57,25 +107,44 @@ NSString * const OsmanSettingsDidChangeNotification = @"OsmanBrowserSettingsDidC
         NSInteger port = [defaults integerForKey:@"localServerPort"];
         [[LocalServer shared] startWithPort:(uint16_t)port error:nil];
     }
-}
 
-- (void)applicationDidEnterBackground:(UIApplication *)application {
-    // Arka planda soket askıya alınır; temiz kapat, öne gelince yeniden açılır
-    if ([LocalServer shared].running) {
-        [[LocalServer shared] stop];
+    if ([AppLock shared].authenticating) return;
+
+    if (self.needsRelock) {
+        self.needsRelock = NO;
+        [[AppLock shared] lockWindow:self.window];
+    } else {
+        [[AppLock shared] hideCover];
     }
+    [[NSNotificationCenter defaultCenter] postNotificationName:OsmanAppActiveNotification object:nil];
 }
 
 #pragma mark - Ayarlar
 
 - (void)settingsDidChange:(NSNotification *)note {
     [self applyIdleTimer];
+    [self configureAudioSession];
+}
+
+- (void)dataDidReset:(NSNotification *)note {
+    [self applySavedAccentColor];
+    [self applyIdleTimer];
+    [self configureAudioSession];
 }
 
 // "Ekranı Açık Tut" açıksa uygulama öndeyken ekran kendiliğinden kararmaz / kilitlenmez
 - (void)applyIdleTimer {
     BOOL keepOn = [[NSUserDefaults standardUserDefaults] boolForKey:@"keepScreenOn"];
     [UIApplication sharedApplication].idleTimerDisabled = keepOn;
+}
+
+// Arka planda ses: "Playback" kategorisi + Info.plist'teki audio arka plan modu.
+// Oturum burada etkinleştirilmez; WebKit ses çalarken kendisi etkinleştirir (diğer uygulamaların müziğini kesmemek için).
+- (void)configureAudioSession {
+    BOOL background = [[NSUserDefaults standardUserDefaults] boolForKey:@"backgroundAudio"];
+    NSError *error = nil;
+    [[AVAudioSession sharedInstance] setCategory:(background ? AVAudioSessionCategoryPlayback : AVAudioSessionCategoryAmbient)
+                                           error:&error];
 }
 
 - (void)applySavedAccentColor {

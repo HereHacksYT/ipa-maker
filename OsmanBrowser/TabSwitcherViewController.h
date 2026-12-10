@@ -7,6 +7,9 @@
 - (void)tabSwitcherDidSelectTabAtIndex:(NSInteger)index;
 - (void)tabSwitcherDidCloseTabAtIndex:(NSInteger)index;
 - (void)tabSwitcherDidRequestNewTabPrivate:(BOOL)isPrivate;
+@optional
+// Gizli sekme kilidi açık ve kilitliyken gizli sekme önizlemelerini / başlıklarını gizle
+- (BOOL)tabSwitcherShouldHidePrivateContent;
 @end
 
 // Sekmeleri kart ızgarası olarak gösteren ekran

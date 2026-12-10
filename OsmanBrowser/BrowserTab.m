@@ -6,9 +6,9 @@
     if (self.title.length > 0) {
         return self.title;
     }
-    NSString *host = self.webView.URL.host;
-    if (host.length > 0) {
-        return host;
+    NSURL *url = self.webView.URL ?: (self.savedURLString ? [NSURL URLWithString:self.savedURLString] : nil);
+    if (url.host.length > 0) {
+        return url.host;
     }
     return self.isPrivate ? @"Gizli Sekme" : @"Yeni Sekme";
 }

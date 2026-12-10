@@ -12,6 +12,7 @@
 @property (nonatomic, strong) UIView *scriptContainerView;
 @property (nonatomic, strong) UITextView *scriptTextView;
 @property (nonatomic, strong) UIButton *runButton;
+@property (nonatomic, assign) BOOL reloadScheduled;
 
 @end
 
@@ -209,15 +210,30 @@
         if (!strongSelf) return;
 
         [strongSelf.logs addObject:entry];
-        if (strongSelf.isViewLoaded && strongSelf.tableView) {
-            [strongSelf.tableView reloadData];
-            NSInteger lastRow = strongSelf.logs.count - 1;
-            if (lastRow >= 0) {
-                NSIndexPath *indexPath = [NSIndexPath indexPathForRow:lastRow inSection:0];
-                [strongSelf.tableView scrollToRowAtIndexPath:indexPath
-                                            atScrollPosition:UITableViewScrollPositionBottom
-                                                    animated:NO];
-            }
+        // Çok yoğun log yazan sayfalar uygulamayı yavaşlatmasın: en fazla 500 kayıt tut
+        while (strongSelf.logs.count > 500) {
+            [strongSelf.logs removeObjectAtIndex:0];
+        }
+        [strongSelf scheduleReload];
+    });
+}
+
+// Her log için tabloyu yeniden çizmek yerine kısa aralıklarla tek seferde yenile
+- (void)scheduleReload {
+    if (self.reloadScheduled) return;
+    if (!self.isViewLoaded || !self.view.window) return;
+    self.reloadScheduled = YES;
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        self.reloadScheduled = NO;
+        if (!self.isViewLoaded || !self.tableView) return;
+        [self.tableView reloadData];
+        NSInteger lastRow = (NSInteger)self.logs.count - 1;
+        if (lastRow >= 0) {
+            NSIndexPath *indexPath = [NSIndexPath indexPathForRow:lastRow inSection:0];
+            [self.tableView scrollToRowAtIndexPath:indexPath
+                                  atScrollPosition:UITableViewScrollPositionBottom
+                                          animated:NO];
         }
     });
 }

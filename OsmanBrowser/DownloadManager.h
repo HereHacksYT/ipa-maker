@@ -25,6 +25,10 @@ extern NSString * const OsmanDownloadFailedNotification;     // userInfo: @"mess
 - (NSArray<DownloadItem *> *)activeItems;
 - (void)registerDownload:(WKDownload *)download;
 - (void)cancelItem:(DownloadItem *)item;
+- (void)cancelAllDownloads;
+
+// Downloads klasöründe çakışmayan bir hedef adresi üretir (dosya adı temizlenir)
++ (NSURL *)uniqueDestinationForFilename:(NSString *)filename;
 
 // Biten dosyalar, en yeni en üstte: @{@"name", @"url", @"size", @"date"}
 - (NSArray<NSDictionary *> *)finishedFiles;
