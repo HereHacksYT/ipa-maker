@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>4.0.0</string>
+	<string>5.0.0</string>
 	<key>CFBundleVersion</key>
-	<string>4.0.0</string>
+	<string>5.0.0</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>MinimumOSVersion</key>
@@ -103,9 +103,12 @@
 	<array>
 		<string>arm64</string>
 	</array>
+	<!-- Yönler: asıl kısıtlama ayarlardaki "Ekranı Dikey Kilitle" ile yapılır -->
 	<key>UISupportedInterfaceOrientations</key>
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
+		<string>UIInterfaceOrientationLandscapeLeft</string>
+		<string>UIInterfaceOrientationLandscapeRight</string>
 	</array>
 
 	<!-- İkon Tanımları (SpringBoard'da ikonun görünmesi için) -->
