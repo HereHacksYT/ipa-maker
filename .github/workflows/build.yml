@@ -43,10 +43,10 @@ jobs:
           cp -R "$APP_PATH" Payload/
           
           # IPA'yı oluştur
-          zip -qry OsmanBrowser-5.0.0.ipa Payload
+          zip -qry OsmanBrowser-5.0.1.ipa Payload
 
       - name: IPA'yı yükle
         uses: actions/upload-artifact@v4
         with:
-          name: OsmanBrowser-5.0.0-ipa
-          path: OsmanBrowser-5.0.0.ipa
+          name: OsmanBrowser-5.0.1-ipa
+          path: OsmanBrowser-5.0.1.ipa
