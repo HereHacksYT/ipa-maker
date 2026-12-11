@@ -1,6 +1,6 @@
 Package: com.osmanburda.osmanbrowser
 Name: OsmanBrowser
-Version: 5.0.0
+Version: 5.0.1
 Architecture: iphoneos-arm64
 Description: WKWebView tarayıcı: OsHere Ai, hızlı erişim, kilit, sekmeler, gizli sekme, PiP, medya indirici, yerel sunucu
 Maintainer: OsmanBurda
