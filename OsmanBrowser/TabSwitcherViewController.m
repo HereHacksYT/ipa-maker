@@ -168,6 +168,10 @@
     return button;
 }
 
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return [OsmanStyle orientationMask];
+}
+
 - (void)reloadFromDelegate {
     self.tabs = [self.delegate tabsForSwitcher] ?: @[];
     self.selectedIndex = [self.delegate selectedTabIndexForSwitcher];

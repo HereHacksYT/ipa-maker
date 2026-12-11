@@ -16,6 +16,9 @@ typedef NS_ENUM(NSInteger, OsmanUIStyle) {
 // Adres çubuğu altta mı? ("addressBarBottom" ayarı)
 + (BOOL)toolbarAtBottom;
 
+// Ekran yön kilidi: kilitliyken yalnızca dikey, açıkken yan çevirme serbest
++ (UIInterfaceOrientationMask)orientationMask;
+
 + (UIColor *)chromeBackgroundColor;
 + (UIColor *)chromeFieldColor;
 + (UIColor *)chromeFieldBorderColor;

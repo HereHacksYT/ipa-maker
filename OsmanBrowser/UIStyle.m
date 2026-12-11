@@ -27,6 +27,11 @@
     return [[NSUserDefaults standardUserDefaults] boolForKey:@"addressBarBottom"];
 }
 
++ (UIInterfaceOrientationMask)orientationMask {
+    BOOL locked = [[NSUserDefaults standardUserDefaults] boolForKey:@"orientationLock"];
+    return locked ? UIInterfaceOrientationMaskPortrait : UIInterfaceOrientationMaskAllButUpsideDown;
+}
+
 + (UIColor *)chromeBackgroundColor {
     switch ([self current]) {
         case OsmanUIStyleOsman:   return [UIColor colorWithWhite:0.06 alpha:1.0];

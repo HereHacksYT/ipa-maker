@@ -11,6 +11,10 @@
 #import "SearchEngine.h"
 #import "MediaDownloaderViewController.h"
 #import "DataReset.h"
+#import "SpeedDialManager.h"
+#import "OsHereAI.h"
+#import "AIFloatingView.h"
+#import "AIChatViewController.h"
 
 static void *kTabObserverContext = &kTabObserverContext;
 
@@ -183,8 +187,19 @@ static NSString *MediaScanSource(void) {
 
 // Yerleşim (araç çubuğu üstte / altta)
 @property (nonatomic, strong) NSLayoutConstraint *toolbarHeightConstraint;
-@property (nonatomic, strong) NSArray<NSLayoutConstraint *> *topConstraints;
-@property (nonatomic, strong) NSArray<NSLayoutConstraint *> *bottomConstraints;
+@property (nonatomic, strong) NSArray<NSLayoutConstraint *> *toolbarTopSet;
+@property (nonatomic, strong) NSArray<NSLayoutConstraint *> *toolbarBottomSet;
+@property (nonatomic, strong) NSArray<NSLayoutConstraint *> *containerTopSet;
+@property (nonatomic, strong) NSArray<NSLayoutConstraint *> *containerBottomSet;
+@property (nonatomic, strong) NSArray<NSLayoutConstraint *> *containerFullSet;
+
+// Yan çevirme: yatayken tam ekran
+@property (nonatomic, assign) BOOL fullscreenMode;
+
+// OsHere Ai gezen butonu ve konuşma balonu
+@property (nonatomic, strong) AIFloatingView *aiFloating;
+@property (nonatomic, strong) UIView *aiBubble;
+@property (nonatomic, assign) NSInteger aiBubbleToken;
 
 // Sekmeler
 @property (nonatomic, strong) NSMutableArray<BrowserTab *> *tabs;
@@ -218,8 +233,12 @@ static NSString *MediaScanSource(void) {
     [self setupViews];
     [self setupToolbar];
     [self setupToast];
+    [self setupAIFloating];
 
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    [center addObserver:self selector:@selector(speedDialDidChange:) name:OsmanSpeedDialDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(aiStateDidChange:) name:OsHereAIStateDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(aiDidReply:) name:OsHereAIDidReplyNotification object:nil];
     [center addObserver:self selector:@selector(settingsDidChange:) name:OsmanSettingsDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(downloadFinished:) name:OsmanDownloadFinishedNotification object:nil];
     [center addObserver:self selector:@selector(downloadFailed:) name:OsmanDownloadFailedNotification object:nil];
@@ -228,13 +247,50 @@ static NSString *MediaScanSource(void) {
     [center addObserver:self selector:@selector(appUnlocked:) name:OsmanAppUnlockedNotification object:nil];
     [center addObserver:self selector:@selector(dataDidReset:) name:OsmanDataDidResetNotification object:nil];
 
+    [self applyFullscreenForSize:self.view.bounds.size];
     [self applyStyle];
     [self openNewTabPrivate:NO url:nil select:YES];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self layoutAIFloating];
+}
+
+// Dönüş: yan çevirme açıksa ve cihaz yataysa tarayıcı tam ekran olur
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        [self applyFullscreenForSize:size];
+        [self.view layoutIfNeeded];
+    } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        [self layoutAIFloating];
+    }];
+}
+
+- (void)applyFullscreenForSize:(CGSize)size {
+    BOOL landscape = size.width > size.height;
+    BOOL locked = [[NSUserDefaults standardUserDefaults] boolForKey:@"orientationLock"];
+    BOOL fullscreen = landscape && !locked;
+    if (fullscreen == self.fullscreenMode) return;
+
+    self.fullscreenMode = fullscreen;
+    [self applyStyle];
+    [self setNeedsUpdateOfHomeIndicatorAutoHidden];
+    [self updateAIFloatingVisibility];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self rebuildMenu];
+}
+
+- (BOOL)prefersStatusBarHidden {
+    return self.fullscreenMode;
+}
+
+- (BOOL)prefersHomeIndicatorAutoHidden {
+    return self.fullscreenMode;
 }
 
 - (UIStatusBarStyle)preferredStatusBarStyle {
@@ -384,19 +440,27 @@ static NSString *MediaScanSource(void) {
         [self.menuButton.heightAnchor constraintEqualToConstant:34]
     ]];
 
-    // Araç çubuğu üstteyken
-    self.topConstraints = @[
+    // Araç çubuğunun konumu (üstte / altta)
+    self.toolbarTopSet = @[
         [self.toolbarView.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [self.webContainer.topAnchor constraintEqualToAnchor:self.toolbarView.bottomAnchor],
-        [self.webContainer.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
         [self.separatorView.bottomAnchor constraintEqualToAnchor:self.toolbarView.bottomAnchor]
     ];
-    // Araç çubuğu alttayken
-    self.bottomConstraints = @[
-        [self.webContainer.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [self.webContainer.bottomAnchor constraintEqualToAnchor:self.toolbarView.topAnchor],
+    self.toolbarBottomSet = @[
         [self.toolbarView.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor],
         [self.separatorView.topAnchor constraintEqualToAnchor:self.toolbarView.topAnchor]
+    ];
+    // Sayfa alanının konumu: araç çubuğu üstteyken / altayken / tam ekranda
+    self.containerTopSet = @[
+        [self.webContainer.topAnchor constraintEqualToAnchor:self.toolbarView.bottomAnchor],
+        [self.webContainer.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor]
+    ];
+    self.containerBottomSet = @[
+        [self.webContainer.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [self.webContainer.bottomAnchor constraintEqualToAnchor:self.toolbarView.topAnchor]
+    ];
+    self.containerFullSet = @[
+        [self.webContainer.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+        [self.webContainer.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
     ];
 }
 
@@ -443,10 +507,18 @@ static NSString *MediaScanSource(void) {
     BOOL isPrivate = tab.isPrivate;
     BOOL atBottom = [OsmanStyle toolbarAtBottom];
 
-    // Araç çubuğu konumu
-    [NSLayoutConstraint deactivateConstraints:atBottom ? self.topConstraints : self.bottomConstraints];
-    [NSLayoutConstraint activateConstraints:atBottom ? self.bottomConstraints : self.topConstraints];
+    // Araç çubuğu konumu ve tam ekran (yan çevirmede araç çubuğu gizlenir)
+    BOOL fullscreen = self.fullscreenMode;
+    [NSLayoutConstraint deactivateConstraints:self.toolbarTopSet];
+    [NSLayoutConstraint deactivateConstraints:self.toolbarBottomSet];
+    [NSLayoutConstraint deactivateConstraints:self.containerTopSet];
+    [NSLayoutConstraint deactivateConstraints:self.containerBottomSet];
+    [NSLayoutConstraint deactivateConstraints:self.containerFullSet];
+    [NSLayoutConstraint activateConstraints:atBottom ? self.toolbarBottomSet : self.toolbarTopSet];
+    [NSLayoutConstraint activateConstraints:fullscreen ? self.containerFullSet
+                                                       : (atBottom ? self.containerBottomSet : self.containerTopSet)];
     self.toolbarHeightConstraint.constant = atBottom ? 52 : 48;
+    self.toolbarView.hidden = fullscreen;
 
     UIColor *background = isPrivate ? [OsmanStyle privateBackgroundColor] : [OsmanStyle chromeBackgroundColor];
     UIColor *field = isPrivate ? [OsmanStyle privateFieldColor] : [OsmanStyle chromeFieldColor];
@@ -457,7 +529,7 @@ static NSString *MediaScanSource(void) {
     self.toolbarView.backgroundColor = background;
     self.toolbarView.overrideUserInterfaceStyle = (isPrivate || [OsmanStyle usesDarkChrome])
         ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified;
-    self.view.backgroundColor = atBottom ? [UIColor systemBackgroundColor] : background;
+    self.view.backgroundColor = fullscreen ? [UIColor blackColor] : (atBottom ? [UIColor systemBackgroundColor] : background);
     self.separatorView.backgroundColor = [UIColor separatorColor];
 
     self.urlTextField.backgroundColor = field;
@@ -816,6 +888,7 @@ static NSString *MediaScanSource(void) {
     [self installScriptsOnController:contentController desktop:desktop];
     [contentController addScriptMessageHandler:self name:@"consoleLog"];
     [contentController addScriptMessageHandler:self name:@"pipState"];
+    [contentController addScriptMessageHandler:self name:@"startPage"];
     config.userContentController = contentController;
 
     WKWebView *webView = [[WKWebView alloc] initWithFrame:CGRectZero configuration:config];
@@ -869,6 +942,7 @@ static NSString *MediaScanSource(void) {
     [self removeObserversForTab:tab];
     [tab.contentController removeScriptMessageHandlerForName:@"consoleLog"];
     [tab.contentController removeScriptMessageHandlerForName:@"pipState"];
+    [tab.contentController removeScriptMessageHandlerForName:@"startPage"];
     [tab.webView stopLoading];
     tab.webView.navigationDelegate = nil;
     tab.webView.UIDelegate = nil;
@@ -937,6 +1011,12 @@ static NSString *MediaScanSource(void) {
         [self rebuildMenu];
     } else if ([key isEqualToString:@"searchEngine"]) {
         [self loadSearchEngineHomeWithTransition];
+    } else if ([key isEqualToString:@"aiEnabled"] || [key isEqualToString:@"aiFloatingEnabled"]) {
+        [self updateAIFloatingVisibility];
+        [self refreshStartPages];
+        [self rebuildMenu];
+    } else if ([key isEqualToString:@"orientationLock"]) {
+        [self applyFullscreenForSize:self.view.bounds.size];
     }
 }
 
@@ -1049,7 +1129,7 @@ static NSString *MediaScanSource(void) {
 
 - (void)updateProgress {
     WKWebView *webView = self.currentTab.webView;
-    self.progressView.hidden = !webView.loading;
+    self.progressView.hidden = !webView.loading || self.fullscreenMode;
     [self.progressView setProgress:(float)webView.estimatedProgress animated:NO];
 }
 
@@ -1066,6 +1146,7 @@ static NSString *MediaScanSource(void) {
     [self updateLoadingState];
     [self.tabsButton setTitle:[NSString stringWithFormat:@"%lu", (unsigned long)self.tabs.count]
                      forState:UIControlStateNormal];
+    [self updateAIFloatingVisibility];
 }
 
 - (void)rebuildMenu {
@@ -1135,7 +1216,16 @@ static NSString *MediaScanSource(void) {
         mediaAction.attributes = UIMenuElementAttributesDisabled;
         shareAction.attributes = UIMenuElementAttributesDisabled;
     }
-    UIMenu *toolsGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[pipAction, mediaAction, shareAction]];
+    UIAction *speedDialAction = [UIAction actionWithTitle:@"Hızlı Erişime Ekle"
+                                                    image:[UIImage systemImageNamed:@"star"]
+                                               identifier:nil
+                                                  handler:^(UIAction *action) {
+        [weakSelf addCurrentPageToSpeedDial];
+    }];
+    if (!hasPage) {
+        speedDialAction.attributes = UIMenuElementAttributesDisabled;
+    }
+    UIMenu *toolsGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[speedDialAction, pipAction, mediaAction, shareAction]];
 
     // 4) Diğer
     NSMutableArray<UIMenuElement *> *others = [NSMutableArray array];
@@ -1168,7 +1258,235 @@ static NSString *MediaScanSource(void) {
     }]];
     UIMenu *othersGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:others];
 
-    self.menuButton.menu = [UIMenu menuWithChildren:@[tabsGroup, viewGroup, toolsGroup, othersGroup]];
+    NSMutableArray<UIMenuElement *> *groups = [NSMutableArray array];
+    if ([OsHereAI isEnabled]) {
+        UIAction *aiAction = [UIAction actionWithTitle:@"OsHere Ai ile Konuş"
+                                                 image:[UIImage systemImageNamed:@"sparkles"]
+                                            identifier:nil
+                                               handler:^(UIAction *action) {
+            [weakSelf openAIChat];
+        }];
+        [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[aiAction]]];
+    }
+    [groups addObjectsFromArray:@[tabsGroup, viewGroup, toolsGroup, othersGroup]];
+    self.menuButton.menu = [UIMenu menuWithChildren:groups];
+}
+
+#pragma mark - Hızlı erişim (yer imleri) ve başlangıç sayfası
+
+- (void)handleStartPageMessage:(WKScriptMessage *)message {
+    BrowserTab *tab = [self tabForWebView:message.webView];
+    // Yalnızca kendi başlangıç sayfamızdan gelen mesajlara güven (siteler tetikleyemesin)
+    if (!tab || !message.frameInfo.isMainFrame || ![self isBlankTab:tab]) return;
+    if (![message.body isKindOfClass:[NSDictionary class]]) return;
+
+    NSDictionary *body = (NSDictionary *)message.body;
+    NSString *action = [body[@"action"] isKindOfClass:[NSString class]] ? body[@"action"] : @"";
+
+    if ([action isEqualToString:@"add"]) {
+        [self presentAddSpeedDialAlert];
+    } else if ([action isEqualToString:@"remove"]) {
+        NSInteger index = [body[@"index"] integerValue];
+        if (index >= 0) [SpeedDialManager removeAtIndex:(NSUInteger)index];
+    } else if ([action isEqualToString:@"ai"]) {
+        [self openAIChat];
+    } else if ([action isEqualToString:@"search"]) {
+        NSString *query = [body[@"q"] isKindOfClass:[NSString class]] ? body[@"q"] : nil;
+        if (query.length > 0 && !tab.isPrivate) {
+            [[OsHereAI shared] notifySearchQuery:query];
+        }
+    }
+}
+
+- (void)speedDialDidChange:(NSNotification *)note {
+    [self refreshStartPages];
+}
+
+// Açık boş sekmelerin başlangıç sayfasını yeniden çizer
+- (void)refreshStartPages {
+    for (BrowserTab *tab in self.tabs) {
+        if (tab.isPrivate || !tab.webView || ![self isBlankTab:tab]) continue;
+        [tab.webView loadHTMLString:[StartPage htmlForPrivate:NO] baseURL:nil];
+    }
+}
+
+- (void)presentAddSpeedDialAlert {
+    if (self.presentedViewController) return;
+    if ([SpeedDialManager isFull]) {
+        [self showToast:@"Hızlı erişim dolu (en fazla 4). Önce birini sil."];
+        return;
+    }
+
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Hızlı Erişime Ekle"
+                                                                   message:@"Sitenin adını ve adresini yaz (en fazla 4 site)."
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"Ad (örn. YouTube)";
+        field.autocapitalizationType = UITextAutocapitalizationTypeWords;
+    }];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"Adres (örn. youtube.com)";
+        field.keyboardType = UIKeyboardTypeURL;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+    }];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Vazgeç" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Ekle" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        NSString *title = alert.textFields[0].text;
+        NSString *address = alert.textFields[1].text;
+        if (![SpeedDialManager addTitle:title urlString:address]) {
+            [self showToast:@"Eklenemedi: adres geçersiz veya liste dolu"];
+        }
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
+- (void)addCurrentPageToSpeedDial {
+    NSURL *url = self.currentTab.webView.URL;
+    if (!url || [url.scheme.lowercaseString isEqualToString:@"about"]) return;
+
+    if ([SpeedDialManager isFull]) {
+        [self showToast:@"Hızlı erişim dolu (en fazla 4). Önce birini sil."];
+        return;
+    }
+    if ([SpeedDialManager addTitle:self.currentTab.webView.title urlString:url.absoluteString]) {
+        [self showToast:@"Hızlı erişime eklendi"];
+    } else {
+        [self showToast:@"Eklenemedi"];
+    }
+}
+
+#pragma mark - OsHere Ai
+
+- (void)setupAIFloating {
+    self.aiFloating = [[AIFloatingView alloc] initWithFrame:CGRectZero];
+    self.aiFloating.hidden = YES;
+
+    __weak typeof(self) weakSelf = self;
+    self.aiFloating.onTap = ^{
+        [weakSelf openAIChat];
+    };
+    self.aiFloating.onMoved = ^(CGPoint position) {
+        [[NSUserDefaults standardUserDefaults] setObject:@{@"x": @(position.x), @"y": @(position.y)}
+                                                  forKey:@"aiFloatPos"];
+    };
+    [self.view addSubview:self.aiFloating];
+}
+
+// Gezen buton sayfa alanı içinde kalır; konum oran olarak saklanır
+- (void)layoutAIFloating {
+    CGRect area = self.webContainer.frame;
+    if (CGRectIsEmpty(area)) return;
+    if (!CGRectEqualToRect(self.aiFloating.movableRect, area)) {
+        self.aiFloating.movableRect = area;
+        NSDictionary *saved = [[NSUserDefaults standardUserDefaults] dictionaryForKey:@"aiFloatPos"];
+        CGPoint position = saved ? CGPointMake([saved[@"x"] doubleValue], [saved[@"y"] doubleValue])
+                                 : CGPointMake(1.0, 0.62);
+        [self.aiFloating placeAtNormalizedPosition:position];
+    }
+    [self.view bringSubviewToFront:self.aiFloating];
+}
+
+- (void)updateAIFloatingVisibility {
+    BrowserTab *tab = self.currentTab;
+    // Gizli sekmede, boş başlangıç sayfasında (orada kendi AI butonu var) ve tam ekranda gizli
+    BOOL show = [OsHereAI floatingEnabled] && tab && !tab.isPrivate && ![self isBlankTab:tab] && !self.fullscreenMode;
+    self.aiFloating.hidden = !show;
+    self.aiFloating.sleeping = ([OsHereAI shared].state != OsHereAIStateOnline);
+    if (!show) {
+        [self.aiBubble removeFromSuperview];
+        self.aiBubble = nil;
+    }
+}
+
+- (void)aiStateDidChange:(NSNotification *)note {
+    self.aiFloating.sleeping = ([OsHereAI shared].state != OsHereAIStateOnline);
+}
+
+// AI sistem mesajına (arama) yanıt verince gezen butonun yanında balon olarak göster
+- (void)aiDidReply:(NSNotification *)note {
+    if (![note.userInfo[@"system"] boolValue]) return;
+    if (self.presentedViewController || self.aiFloating.hidden) return;
+    NSString *text = note.userInfo[@"text"];
+    if (text.length > 0) [self showAIBubble:text];
+}
+
+- (void)showAIBubble:(NSString *)text {
+    [self.aiBubble removeFromSuperview];
+
+    CGFloat maxWidth = MIN(250.0, self.view.bounds.size.width - 90.0);
+    UILabel *label = [[UILabel alloc] init];
+    label.numberOfLines = 4;
+    label.font = [UIFont systemFontOfSize:14];
+    label.text = text;
+    CGSize textSize = [label sizeThatFits:CGSizeMake(maxWidth - 24, CGFLOAT_MAX)];
+    CGSize bubbleSize = CGSizeMake(MIN(maxWidth, textSize.width + 24), MIN(textSize.height, 90) + 18);
+
+    UIView *bubble = [[UIView alloc] init];
+    bubble.backgroundColor = [UIColor secondarySystemBackgroundColor];
+    bubble.layer.cornerRadius = 16.0;
+    bubble.layer.shadowColor = [UIColor blackColor].CGColor;
+    bubble.layer.shadowOpacity = 0.25;
+    bubble.layer.shadowRadius = 8.0;
+    bubble.layer.shadowOffset = CGSizeMake(0, 3);
+    label.frame = CGRectMake(12, 9, bubbleSize.width - 24, bubbleSize.height - 18);
+    [bubble addSubview:label];
+
+    CGRect button = self.aiFloating.frame;
+    BOOL onRight = CGRectGetMidX(button) > self.view.bounds.size.width / 2.0;
+    CGFloat x = onRight ? CGRectGetMaxX(button) - bubbleSize.width : CGRectGetMinX(button);
+    CGFloat y = (CGRectGetMinY(button) > bubbleSize.height + 24)
+        ? CGRectGetMinY(button) - bubbleSize.height - 8
+        : CGRectGetMaxY(button) + 8;
+    bubble.frame = CGRectMake(x, y, bubbleSize.width, bubbleSize.height);
+    bubble.alpha = 0.0;
+    bubble.transform = CGAffineTransformMakeScale(0.85, 0.85);
+
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(aiBubbleTapped)];
+    [bubble addGestureRecognizer:tap];
+
+    [self.view addSubview:bubble];
+    self.aiBubble = bubble;
+    [UIView animateWithDuration:0.3 delay:0 usingSpringWithDamping:0.8 initialSpringVelocity:0.4 options:0 animations:^{
+        bubble.alpha = 1.0;
+        bubble.transform = CGAffineTransformIdentity;
+    } completion:nil];
+
+    self.aiBubbleToken += 1;
+    NSInteger token = self.aiBubbleToken;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (token != self.aiBubbleToken || self.aiBubble != bubble) return;
+        [UIView animateWithDuration:0.3 animations:^{
+            bubble.alpha = 0.0;
+        } completion:^(BOOL finished) {
+            [bubble removeFromSuperview];
+            if (self.aiBubble == bubble) self.aiBubble = nil;
+        }];
+    });
+}
+
+- (void)aiBubbleTapped {
+    [self.aiBubble removeFromSuperview];
+    self.aiBubble = nil;
+    [self openAIChat];
+}
+
+- (void)openAIChat {
+    if (![OsHereAI isEnabled] || self.presentedViewController) return;
+    [[OsHereAI shared] wakeUpIfNeeded];
+
+    AIChatViewController *chat = [[AIChatViewController alloc] init];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:chat];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    UISheetPresentationController *sheet = nav.sheetPresentationController;
+    if (sheet) {
+        sheet.detents = @[
+            [UISheetPresentationControllerDetent mediumDetent],
+            [UISheetPresentationControllerDetent largeDetent]
+        ];
+        sheet.prefersGrabberVisible = YES;
+    }
+    [self presentViewController:nav animated:YES completion:nil];
 }
 
 #pragma mark - Dışarıdan adres açma
@@ -1215,20 +1533,30 @@ static NSString *MediaScanSource(void) {
     BOOL containsSpace = [trimmed containsString:@" "];
 
     NSURL *target = nil;
+    BOOL isSearch = NO;
     if (containsSpace) {
         target = [self searchURLForQuery:trimmed];
+        isSearch = YES;
     } else if (startsWithHTTP) {
         target = [NSURL URLWithString:trimmed];
     } else if (containsDot) {
         target = [NSURL URLWithString:[@"https://" stringByAppendingString:trimmed]];
     } else {
         target = [self searchURLForQuery:trimmed];
+        isSearch = YES;
     }
     if (!target) {
         target = [self searchURLForQuery:trimmed];
+        isSearch = YES;
     }
+
     if (target && self.currentTab.webView) {
         [self loadURL:target inWebView:self.currentTab.webView];
+    }
+
+    // OsHere Ai'ya "kullanıcı şunu arattı" sistem mesajı (gizli sekmede gönderilmez)
+    if (isSearch && !self.currentTab.isPrivate) {
+        [[OsHereAI shared] notifySearchQuery:trimmed];
     }
 }
 
@@ -1429,6 +1757,7 @@ static NSString *MediaScanSource(void) {
         [self updateURLField];
         [self updateNavigationButtons];
         [self rebuildMenu];
+        [self updateAIFloatingVisibility];
     } else {
         [self updateNavigationButtons];
     }
@@ -1591,8 +1920,11 @@ static NSString *MediaScanSource(void) {
 #pragma mark - UITextFieldDelegate
 
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
+    // ÖNEMLİ: resignFirstResponder, textFieldDidEndEditing: ile yazıyı eski adresle değiştirir.
+    // Bu yüzden yazılan metin önce alınmalı (aksi halde arama çubuğu boş metin yüklerdi).
+    NSString *input = [textField.text copy];
     [textField resignFirstResponder];
-    [self loadInputString:textField.text];
+    [self loadInputString:input];
     return YES;
 }
 
@@ -1612,6 +1944,12 @@ static NSString *MediaScanSource(void) {
 
 - (void)userContentController:(WKUserContentController *)userContentController
       didReceiveScriptMessage:(WKScriptMessage *)message {
+    // Başlangıç sayfasından gelen eylemler (hızlı erişim, AI, arama bildirimi)
+    if ([message.name isEqualToString:@"startPage"]) {
+        [self handleStartPageMessage:message];
+        return;
+    }
+
     // Video PiP durumu
     if ([message.name isEqualToString:@"pipState"]) {
         BrowserTab *tab = [self tabForWebView:message.webView];

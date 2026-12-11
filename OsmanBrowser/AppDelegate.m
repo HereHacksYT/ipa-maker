@@ -4,7 +4,9 @@
 #import "AppLock.h"
 #import "HistoryManager.h"
 #import "DataReset.h"
+#import "OsHereAI.h"
 #import <AVFoundation/AVFoundation.h>
+#import <objc/message.h>
 
 NSString * const OsmanSettingsDidChangeNotification = @"OsmanBrowserSettingsDidChange";
 
@@ -30,7 +32,12 @@ NSString * const OsmanSettingsDidChangeNotification = @"OsmanBrowserSettingsDidC
         @"addressBarBottom": @NO,
         @"appLockEnabled": @NO,
         @"appLockOnReturn": @YES,
-        @"privateLockEnabled": @NO
+        @"privateLockEnabled": @NO,
+        @"orientationLock": @YES,
+        @"aiEnabled": @YES,
+        @"aiFloatingEnabled": @YES,
+        @"aiBaseURL": @"https://oshere-ai.onrender.com",
+        @"aiApiPath": @""
     };
     [[NSUserDefaults standardUserDefaults] registerDefaults:defaults];
 }
@@ -54,6 +61,9 @@ NSString * const OsmanSettingsDidChangeNotification = @"OsmanBrowserSettingsDidC
 
     [self applyIdleTimer];
     [self configureAudioSession];
+
+    // OsHere Ai sunucusunu (uyuyor olabilir) arka planda uyandır
+    [[OsHereAI shared] wakeUpIfNeeded];
 
     // Yerel sunucu açık bırakıldıysa başlat
     NSUserDefaults *userDefaults = [NSUserDefaults standardUserDefaults];
@@ -100,6 +110,7 @@ NSString * const OsmanSettingsDidChangeNotification = @"OsmanBrowserSettingsDidC
 
 - (void)applicationDidBecomeActive:(UIApplication *)application {
     [self applyIdleTimer];
+    [[OsHereAI shared] wakeUpIfNeeded];
 
     // iOS arka plandayken soketi kapatmış olabilir; sunucu açık olmalıysa yeniden başlat
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
@@ -124,6 +135,43 @@ NSString * const OsmanSettingsDidChangeNotification = @"OsmanBrowserSettingsDidC
 - (void)settingsDidChange:(NSNotification *)note {
     [self applyIdleTimer];
     [self configureAudioSession];
+
+    NSString *key = note.userInfo[@"key"];
+    if ([key isEqualToString:@"orientationLock"]) {
+        [self applyOrientationLock];
+    } else if ([key isEqualToString:@"aiEnabled"]) {
+        [[OsHereAI shared] wakeUpIfNeeded];
+    }
+}
+
+#pragma mark - Ekran yönü
+
+// Yön kilidi açıksa yalnızca dikey; kapalıysa yan çevirme serbest
+- (UIInterfaceOrientationMask)application:(UIApplication *)application supportedInterfaceOrientationsForWindow:(UIWindow *)window {
+    BOOL locked = [[NSUserDefaults standardUserDefaults] boolForKey:@"orientationLock"];
+    return locked ? UIInterfaceOrientationMaskPortrait : UIInterfaceOrientationMaskAllButUpsideDown;
+}
+
+- (void)applyOrientationLock {
+    BOOL locked = [[NSUserDefaults standardUserDefaults] boolForKey:@"orientationLock"];
+
+    if (locked) {
+        // Kilit açılınca (yatay moddaysa) dikeye döndür
+        UIWindowScene *scene = self.window.windowScene;
+        Class prefsClass = NSClassFromString(@"UIWindowSceneGeometryPreferencesIOS");
+        SEL initSelector = NSSelectorFromString(@"initWithInterfaceOrientations:");
+        SEL requestSelector = NSSelectorFromString(@"requestGeometryUpdateWithPreferences:errorHandler:");
+
+        if (scene && prefsClass && [scene respondsToSelector:requestSelector]) {
+            // iOS 16+: SDK sürümünden bağımsız çalışsın diye çalışma zamanında çağrılır
+            id prefs = ((id (*)(id, SEL, NSUInteger))objc_msgSend)([prefsClass alloc], initSelector, UIInterfaceOrientationMaskPortrait);
+            void (^errorHandler)(NSError *) = ^(NSError *error) {};
+            ((void (*)(id, SEL, id, id))objc_msgSend)(scene, requestSelector, prefs, errorHandler);
+        } else {
+            [[UIDevice currentDevice] setValue:@(UIInterfaceOrientationPortrait) forKey:@"orientation"];
+        }
+    }
+    [UIViewController attemptRotationToDeviceOrientation];
 }
 
 - (void)dataDidReset:(NSNotification *)note {

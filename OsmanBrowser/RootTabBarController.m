@@ -7,7 +7,7 @@
 #import "UIStyle.h"
 #import "DataReset.h"
 
-@interface RootTabBarController ()
+@interface RootTabBarController () <UITabBarControllerDelegate>
 @property (nonatomic, strong) BrowserViewController *browserVC;
 @property (nonatomic, strong) NSArray<UIViewController *> *chromeControllers;
 @end
@@ -55,6 +55,7 @@
     self.chromeControllers = @[historyNav, downloadsNav, settingsNav];
     self.viewControllers = @[self.browserVC, historyNav, downloadsNav, settingsNav];
     self.selectedIndex = 0;
+    self.delegate = self;
 
     // Tab bar görünümünü modernize et
     UITabBarAppearance *appearance = [[UITabBarAppearance alloc] init];
@@ -63,6 +64,7 @@
     self.tabBar.scrollEdgeAppearance = appearance;
 
     [self applyUIStyle];
+    [self updateFullscreenForSize:self.view.bounds.size];
 
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
     [center addObserver:self selector:@selector(settingsDidChange:) name:OsmanSettingsDidChangeNotification object:nil];
@@ -84,6 +86,8 @@
     NSString *key = note.userInfo[@"key"];
     if ([key isEqualToString:@"uiStyle"]) {
         [self applyUIStyle];
+    } else if ([key isEqualToString:@"orientationLock"]) {
+        [self updateFullscreenForSize:self.view.bounds.size];
     } else if ([key isEqualToString:@"searchEngine"] && self.selectedIndex != 0) {
         // Arama motoru değişince animasyonla Tarayıcı sekmesine geç; sayfayı tarayıcı yeniler
         [UIView transitionWithView:self.view
@@ -110,6 +114,48 @@
     // nil -> uygulamanın tema rengi
     self.tabBar.tintColor = [OsmanStyle chromeButtonTint];
     [self setNeedsStatusBarAppearanceUpdate];
+}
+
+#pragma mark - Ekran yönü ve tam ekran
+
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    return [OsmanStyle orientationMask];
+}
+
+- (BOOL)shouldAutorotate {
+    return YES;
+}
+
+// Yan çevirme açıkken yatay konumda Tarayıcı sekmesinde sekme çubuğu gizlenir (tam ekran)
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        [self updateFullscreenForSize:size];
+    } completion:nil];
+}
+
+- (void)updateFullscreenForSize:(CGSize)size {
+    BOOL landscape = size.width > size.height;
+    BOOL locked = [[NSUserDefaults standardUserDefaults] boolForKey:@"orientationLock"];
+    self.tabBar.hidden = (landscape && !locked && self.selectedIndex == 0);
+}
+
+- (void)setSelectedIndex:(NSUInteger)selectedIndex {
+    [super setSelectedIndex:selectedIndex];
+    [self updateFullscreenForSize:self.view.bounds.size];
+}
+
+- (void)tabBarController:(UITabBarController *)tabBarController didSelectViewController:(UIViewController *)viewController {
+    [self updateFullscreenForSize:self.view.bounds.size];
+    [self setNeedsStatusBarAppearanceUpdate];
+}
+
+- (UIViewController *)childViewControllerForStatusBarHidden {
+    return self.selectedViewController;
+}
+
+- (UIViewController *)childViewControllerForHomeIndicatorAutoHidden {
+    return self.selectedViewController;
 }
 
 - (UIViewController *)childViewControllerForStatusBarStyle {

@@ -1,6 +1,7 @@
 #import "SettingsViewController.h"
 #import "AppDelegate.h"
 #import "AppLock.h"
+#import "OsHereAI.h"
 #import "DataReset.h"
 #import "HistoryManager.h"
 #import "LocalServer.h"
@@ -14,6 +15,7 @@
 typedef NS_ENUM(NSInteger, SettingsSection) {
     SettingsSectionAppearance = 0,
     SettingsSectionSearch,
+    SettingsSectionAI,
     SettingsSectionBrowser,
     SettingsSectionPrivacy,
     SettingsSectionSecurity,
@@ -25,6 +27,8 @@ typedef NS_ENUM(NSInteger, SettingsSection) {
 };
 
 static const NSInteger kPortFieldTag = 99;
+static const NSInteger kAIBaseURLFieldTag = 98;
+static const NSInteger kAIPathFieldTag = 97;
 
 // Anahtar (UISwitch) etiketi -> ayar anahtarı
 static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
@@ -36,6 +40,9 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
         @5: @"desktopMode",
         @6: @"backgroundAudio",
         @7: @"addressBarBottom",
+        @8: @"orientationLock",
+        @20: @"aiEnabled",
+        @21: @"aiFloatingEnabled",
         @10: @"appLockEnabled",
         @11: @"appLockOnReturn",
         @12: @"privateLockEnabled"
@@ -61,6 +68,11 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
     self.title = @"Ayarlar";
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
 
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(aiStateDidChange)
+                                                 name:OsHereAIStateDidChangeNotification
+                                               object:nil];
+
     // Hazır tema renkleri
     self.presetColors = @[
         @{@"name": @"Mavi",    @"hex": @"#007AFF"},
@@ -77,6 +89,7 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
     // Menüden değişmiş olabilecek bölümleri yenile (tüm tabloyu çizmek yerine)
     NSMutableIndexSet *sections = [NSMutableIndexSet indexSet];
     [sections addIndex:SettingsSectionSearch];
+    [sections addIndex:SettingsSectionAI];
     [sections addIndex:SettingsSectionBrowser];
     [sections addIndex:SettingsSectionSecurity];
     [sections addIndex:SettingsSectionServer];
@@ -116,6 +129,7 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
     switch (section) {
         case SettingsSectionAppearance: return @"Görünüm";
         case SettingsSectionSearch:     return @"Arama Motoru";
+        case SettingsSectionAI:         return @"OsHere Ai";
         case SettingsSectionBrowser:    return @"Tarayıcı";
         case SettingsSectionPrivacy:    return @"Gizlilik ve Hesap";
         case SettingsSectionSecurity:   return @"Güvenlik ve Kilit";
@@ -133,8 +147,10 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
             return @"Arayüz stilini seç. OsmanBrowser logoya uygun siyah/gümüş görünümdür. Tema rengini R, G, B değerleriyle (0–255) ayarla; örnek: 0,255,0 yeşildir (#00FF00 da olur).";
         case SettingsSectionSearch:
             return @"Arama motorunu değiştirince tarayıcı o motorun ana sayfasını açar.";
+        case SettingsSectionAI:
+            return @"OsHere Ai, yaptığın aramaları (gizli sekmeler hariç) sistem mesajı olarak sunucusuna gönderir ve sana yorum yapar. Sunucu uyurken AI da uyur; uygulama açılınca uyandırılır. API yolu boşsa yaygın yollar otomatik denenir.";
         case SettingsSectionBrowser:
-            return @"Masaüstü Modu siteye kendini Mac olarak tanıtır ve dokunmatik algısını kapatır. Arka Planda Ses açıkken müzik, başka uygulamaya geçsen veya ekranı kilitlesen de devam eder (YouTube gibi bazı siteler masaüstü modunda daha iyi çalışır). Varsayılan tarayıcı seçeneği Ayarlar'da görünmüyorsa kurulum yöntemin bu yetkiye izin vermiyordur (TrollStore veya jailbreak gerekir).";
+            return @"Ekranı Dikey Kilitle açıkken uygulama yalnızca dikey çalışır; kapatınca yan çevirebilirsin ve yatayken tarayıcı tam ekran olur (oyunlar için). Masaüstü Modu siteye kendini Mac olarak tanıtır ve dokunmatik algısını kapatır. Arka Planda Ses açıkken müzik, başka uygulamaya geçsen veya ekranı kilitlesen de devam eder (YouTube gibi bazı siteler masaüstü modunda daha iyi çalışır). Varsayılan tarayıcı seçeneği Ayarlar'da görünmüyorsa kurulum yöntemin bu yetkiye izin vermiyordur (TrollStore veya jailbreak gerekir).";
         case SettingsSectionPrivacy:
             return @"Google Hesabını Kaydet açıkken giriş yaptığın oturumlar uygulama kapansa da korunur. Kapalıyken gizli oturum kullanılır. Şifreler uygulama tarafından okunmaz veya saklanmaz. Gizli sekmeler her zaman geçmişe yazılmaz.";
         case SettingsSectionSecurity:
@@ -152,7 +168,8 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
     switch (section) {
         case SettingsSectionAppearance: return 5; // başlık, hazır renkler, RGB sliderları, RGB yazı alanı, arayüz stili
         case SettingsSectionSearch:     return 1;
-        case SettingsSectionBrowser:    return 5; // ekranı açık tut, masaüstü modu, arka plan sesi, adres çubuğu altta, varsayılan tarayıcı
+        case SettingsSectionAI:         return 5; // AI, gezen buton, durum, sunucu adresi, API yolu
+        case SettingsSectionBrowser:    return 6; // ekranı açık tut, masaüstü, arka plan sesi, adres çubuğu altta, dikey kilit, varsayılan tarayıcı
         case SettingsSectionPrivacy:    return 5; // 3 anahtar + geçmişi temizle + oturum verilerini sil
         case SettingsSectionSecurity:   return 3; // uygulama kilidi, arka plandan dönünce, gizli sekme kilidi
         case SettingsSectionServer:     return 5; // anahtar, adres, port, dosya ekle, klasörü aç
@@ -185,6 +202,9 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
         case SettingsSectionSearch:
             return [self searchEngineCell];
 
+        case SettingsSectionAI:
+            return [self aiCellForRow:indexPath.row accent:accent];
+
         case SettingsSectionBrowser:
             switch (indexPath.row) {
                 case 0:
@@ -203,6 +223,10 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
                     return [self switchCellWithTitle:@"Adres Çubuğu Altta"
                                             subtitle:@"Tek elle kullanım için araç çubuğunu aşağı alır"
                                                  tag:7 accent:accent];
+                case 4:
+                    return [self switchCellWithTitle:@"Ekranı Dikey Kilitle"
+                                            subtitle:@"Kapatınca yan çevirme açılır; yatayken tarayıcı tam ekran olur"
+                                                 tag:8 accent:accent];
                 default: {
                     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
                     cell.textLabel.text = @"Varsayılan Tarayıcı Yap";
@@ -262,7 +286,7 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
                 cell.textLabel.font = [UIFont boldSystemFontOfSize:17];
                 cell.textLabel.textColor = accent;
             } else {
-                cell.textLabel.text = @"Sürüm: 4.0.0";
+                cell.textLabel.text = @"Sürüm: 5.0.0";
             }
             return cell;
         }
@@ -286,6 +310,68 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
             return cell;
         }
     }
+}
+
+#pragma mark - OsHere Ai ayarları
+
+- (void)aiStateDidChange {
+    if (!self.isViewLoaded || !self.view.window) return;
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:SettingsSectionAI]
+                  withRowAnimation:UITableViewRowAnimationNone];
+}
+
+- (UITableViewCell *)aiCellForRow:(NSInteger)row accent:(UIColor *)accent {
+    if (row == 0) {
+        return [self switchCellWithTitle:@"OsHere Ai"
+                                subtitle:@"Başlangıç sayfasında AI butonu ve arama yorumları"
+                                     tag:20 accent:accent];
+    }
+    if (row == 1) {
+        return [self switchCellWithTitle:@"Gezen AI Butonu"
+                                subtitle:@"Sayfaların üstünde sürüklenebilen AI butonu"
+                                     tag:21 accent:accent];
+    }
+
+    OsHereAI *ai = [OsHereAI shared];
+    if (row == 2) {
+        UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+        cell.textLabel.text = @"Durum";
+        NSString *status = [ai stateDescription];
+        if (ai.lastErrorDetail.length > 0) {
+            status = [status stringByAppendingFormat:@"\n%@", ai.lastErrorDetail];
+        }
+        cell.detailTextLabel.text = status;
+        cell.detailTextLabel.numberOfLines = 0;
+        cell.detailTextLabel.font = [UIFont systemFontOfSize:12];
+        cell.detailTextLabel.textColor = (ai.state == OsHereAIStateOnline) ? [UIColor systemGreenColor] : [UIColor secondaryLabelColor];
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        return cell;
+    }
+
+    UITableViewCell *cell = [self plainCell];
+    BOOL isBase = (row == 3);
+    cell.textLabel.text = isBase ? @"Sunucu Adresi" : @"API Yolu";
+
+    UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(0, 0, 210, 30)];
+    field.tag = isBase ? kAIBaseURLFieldTag : kAIPathFieldTag;
+    field.textAlignment = NSTextAlignmentRight;
+    field.keyboardType = UIKeyboardTypeURL;
+    field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    field.autocorrectionType = UITextAutocorrectionTypeNo;
+    field.returnKeyType = UIReturnKeyDone;
+    field.font = [UIFont systemFontOfSize:13];
+    field.textColor = [UIColor secondaryLabelColor];
+    field.delegate = self;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (isBase) {
+        field.text = [defaults stringForKey:@"aiBaseURL"];
+        field.placeholder = @"https://oshere-ai.onrender.com";
+    } else {
+        field.text = [defaults stringForKey:@"aiApiPath"];
+        field.placeholder = @"otomatik (/chat, /api/chat…)";
+    }
+    cell.accessoryView = field;
+    return cell;
 }
 
 #pragma mark - Hücre üreticileri
@@ -631,8 +717,8 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     [textField resignFirstResponder];
 
-    // Port alanı: textFieldDidEndEditing: devralır
-    if (textField.tag == kPortFieldTag) {
+    // Port ve AI alanları: textFieldDidEndEditing: devralır
+    if (textField.tag == kPortFieldTag || textField.tag == kAIBaseURLFieldTag || textField.tag == kAIPathFieldTag) {
         return YES;
     }
 
@@ -648,6 +734,22 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
 }
 
 - (void)textFieldDidEndEditing:(UITextField *)textField {
+    // OsHere Ai sunucu ayarları
+    if (textField.tag == kAIBaseURLFieldTag || textField.tag == kAIPathFieldTag) {
+        NSString *value = [textField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+        if (textField.tag == kAIBaseURLFieldTag) {
+            [defaults setObject:(value.length > 0 ? value : @"https://oshere-ai.onrender.com") forKey:@"aiBaseURL"];
+        } else {
+            [defaults setObject:value forKey:@"aiApiPath"];
+        }
+        [defaults removeObjectForKey:@"aiWorkingPath"];
+        if (textField.tag == kAIBaseURLFieldTag) {
+            [[OsHereAI shared] wakeUpWithCompletion:nil];
+        }
+        return;
+    }
+
     if (textField.tag != kPortFieldTag) return;
 
     NSInteger port = [textField.text integerValue];
@@ -789,7 +891,14 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
 
-    if (indexPath.section == SettingsSectionBrowser && indexPath.row == 4) {
+    if (indexPath.section == SettingsSectionAI) {
+        if (indexPath.row == 2) {
+            [[OsHereAI shared] wakeUpWithCompletion:nil];
+        }
+        return;
+    }
+
+    if (indexPath.section == SettingsSectionBrowser && indexPath.row == 5) {
         NSURL *url = [NSURL URLWithString:UIApplicationOpenSettingsURLString];
         [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
         return;
