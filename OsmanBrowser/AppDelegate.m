@@ -37,7 +37,7 @@ NSString * const OsmanSettingsDidChangeNotification = @"OsmanBrowserSettingsDidC
         @"aiEnabled": @YES,
         @"aiFloatingEnabled": @YES,
         @"aiBaseURL": @"https://oshere-ai.onrender.com",
-        @"aiApiPath": @""
+        @"aiApiPath": @"/api/ai/request"
     };
     [[NSUserDefaults standardUserDefaults] registerDefaults:defaults];
 }

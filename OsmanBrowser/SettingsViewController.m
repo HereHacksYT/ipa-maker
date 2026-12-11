@@ -148,7 +148,7 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
         case SettingsSectionSearch:
             return @"Arama motorunu değiştirince tarayıcı o motorun ana sayfasını açar.";
         case SettingsSectionAI:
-            return @"OsHere Ai, yaptığın aramaları (gizli sekmeler hariç) sistem mesajı olarak sunucusuna gönderir ve sana yorum yapar. Sunucu uyurken AI da uyur; uygulama açılınca uyandırılır. API yolu boşsa yaygın yollar otomatik denenir.";
+            return @"OsHere Ai, yaptığın aramaları (gizli sekmeler hariç) sistem mesajı olarak sunucusuna gönderir ve sana yorum yapar. Sunucu uyurken AI da uyur; uygulama açılınca uyandırılır. API yolu varsayılan olarak /api/ai/request; boş bırakırsan yaygın yollar otomatik denenir. Sunucu boş yanıt (answer: null) dönerse otomatik 3 kez yeniden denenir.";
         case SettingsSectionBrowser:
             return @"Ekranı Dikey Kilitle açıkken uygulama yalnızca dikey çalışır; kapatınca yan çevirebilirsin ve yatayken tarayıcı tam ekran olur (oyunlar için). Masaüstü Modu siteye kendini Mac olarak tanıtır ve dokunmatik algısını kapatır. Arka Planda Ses açıkken müzik, başka uygulamaya geçsen veya ekranı kilitlesen de devam eder (YouTube gibi bazı siteler masaüstü modunda daha iyi çalışır). Varsayılan tarayıcı seçeneği Ayarlar'da görünmüyorsa kurulum yöntemin bu yetkiye izin vermiyordur (TrollStore veya jailbreak gerekir).";
         case SettingsSectionPrivacy:
@@ -286,7 +286,7 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
                 cell.textLabel.font = [UIFont boldSystemFontOfSize:17];
                 cell.textLabel.textColor = accent;
             } else {
-                cell.textLabel.text = @"Sürüm: 5.0.0";
+                cell.textLabel.text = @"Sürüm: 5.0.1";
             }
             return cell;
         }
@@ -368,7 +368,7 @@ static NSDictionary<NSNumber *, NSString *> *SwitchKeys(void) {
         field.placeholder = @"https://oshere-ai.onrender.com";
     } else {
         field.text = [defaults stringForKey:@"aiApiPath"];
-        field.placeholder = @"otomatik (/chat, /api/chat…)";
+        field.placeholder = @"/api/ai/request";
     }
     cell.accessoryView = field;
     return cell;

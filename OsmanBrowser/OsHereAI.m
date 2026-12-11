@@ -9,6 +9,8 @@ static NSString * const kAIDefaultBaseURL = @"https://oshere-ai.onrender.com";
 static NSString * const kAIHistoryKey = @"aiChatHistory";
 static const NSUInteger kAIMaxStoredMessages = 60;
 static const NSTimeInterval kAIAwakeLifetime = 12 * 60; // Render ~15 dk boşta kalınca uyur
+// Sunucu 200 dönüp "answer" alanını boş (null) bırakırsa en fazla 3 kez yeniden dener (son deneme geçmişsiz)
+static const NSInteger kAIMaxEmptyRetries = 3;
 
 // Sunucuya her istekte gönderilen yönerge
 static NSString * const kAISystemPrompt =
@@ -312,53 +314,65 @@ static NSString *ExtractReply(id json, int depth) {
     NSMutableArray<NSString *> *paths = [NSMutableArray array];
     NSString *working = [defaults stringForKey:@"aiWorkingPath"];
     if (working.length > 0) [paths addObject:working];
-    for (NSString *path in @[@"/api/ai/request",       // ← Birincil yol
-                             @"/chat", @"/api/chat", @"/ask", @"/api/ask",
-                             @"/message", @"/api/message",
-                             @"/generate", @"/api/generate", @"/"]) {
+    for (NSString *path in @[@"/api/ai/request", @"/chat", @"/api/chat", @"/ask", @"/api/ask",
+                             @"/message", @"/api/message", @"/generate", @"/api/generate", @"/"]) {
         if (![paths containsObject:path]) [paths addObject:path];
     }
     return paths;
 }
 
-- (NSDictionary *)payloadForText:(NSString *)text isSystem:(BOOL)isSystem {
-    // Geçmiş: son 12 mesaj (hatalar hariç), sonuncusu şu anki mesaj
-    NSMutableArray<NSDictionary *> *history = [NSMutableArray array];
-    NSArray<AIMessage *> *recent = self.items;
-    NSUInteger start = recent.count > 12 ? recent.count - 12 : 0;
-    for (NSUInteger i = start; i < recent.count; i++) {
-        AIMessage *message = recent[i];
-        if ([message.role isEqualToString:@"error"]) continue;
-        NSString *role = [message.role isEqualToString:@"ai"] ? @"assistant" : @"user";
-        [history addObject:@{@"role": role, @"content": message.text ?: @""}];
-    }
-
-    return @{
+// includeHistory = NO: yalnızca mesaj + yönerge (sunucu geçmişten takılırsa son çare)
+- (NSDictionary *)payloadForText:(NSString *)text isSystem:(BOOL)isSystem includeHistory:(BOOL)includeHistory {
+    NSMutableDictionary *payload = [@{
         @"message": text,
         @"prompt": text,
         @"query": text,
         @"text": text,
         @"input": text,
-        @"messages": history,
-        @"history": history,
         @"system": kAISystemPrompt,
         @"system_prompt": kAISystemPrompt,
         @"sender": isSystem ? @"system" : @"user",
         @"source": @"OsmanBrowser"
-    };
+    } mutableCopy];
+
+    if (includeHistory) {
+        // Geçmiş: son 12 mesaj (hatalar hariç), sonuncusu şu anki mesaj
+        NSMutableArray<NSDictionary *> *history = [NSMutableArray array];
+        NSArray<AIMessage *> *recent = self.items;
+        NSUInteger start = recent.count > 12 ? recent.count - 12 : 0;
+        for (NSUInteger i = start; i < recent.count; i++) {
+            AIMessage *message = recent[i];
+            if ([message.role isEqualToString:@"error"]) continue;
+            NSString *role = [message.role isEqualToString:@"ai"] ? @"assistant" : @"user";
+            [history addObject:@{@"role": role, @"content": message.text ?: @""}];
+        }
+        payload[@"messages"] = history;
+        payload[@"history"] = history;
+    }
+    return payload;
 }
 
 - (void)performChatWithText:(NSString *)text isSystem:(BOOL)isSystem {
-    NSDictionary *payload = [self payloadForText:text isSystem:isSystem];
-    NSData *body = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
-    [self tryPaths:[self candidatePaths] index:0 body:body isSystem:isSystem detail:nil];
+    NSData *body = [NSJSONSerialization dataWithJSONObject:[self payloadForText:text isSystem:isSystem includeHistory:YES]
+                                                   options:0 error:nil];
+    NSData *fallbackBody = [NSJSONSerialization dataWithJSONObject:[self payloadForText:text isSystem:isSystem includeHistory:NO]
+                                                           options:0 error:nil];
+    [self tryPaths:[self candidatePaths]
+             index:0
+              body:body
+      fallbackBody:fallbackBody
+          isSystem:isSystem
+            detail:nil
+      emptyRetries:0];
 }
 
 - (void)tryPaths:(NSArray<NSString *> *)paths
            index:(NSUInteger)index
             body:(NSData *)body
+    fallbackBody:(NSData *)fallbackBody
         isSystem:(BOOL)isSystem
-          detail:(NSString *)lastDetail {
+          detail:(NSString *)lastDetail
+    emptyRetries:(NSInteger)emptyRetries {
     if (index >= paths.count) {
         NSString *message = @"OsHere Ai sunucusuna ulaştım ama uygun bir API yolu bulamadım. Ayarlar › OsHere Ai bölümünden API yolunu yazabilirsin.";
         self.lastErrorDetail = lastDetail;
@@ -369,15 +383,18 @@ static NSString *ExtractReply(id json, int depth) {
     NSString *path = paths[index];
     NSURL *url = [self URLForPath:path];
     if (!url) {
-        [self tryPaths:paths index:index + 1 body:body isSystem:isSystem detail:lastDetail];
+        [self tryPaths:paths index:index + 1 body:body fallbackBody:fallbackBody isSystem:isSystem detail:lastDetail emptyRetries:0];
         return;
     }
+
+    // Son denemede geçmişsiz, sade istek gönder
+    NSData *requestBody = (emptyRetries >= kAIMaxEmptyRetries && fallbackBody) ? fallbackBody : body;
 
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url
                                                            cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                                        timeoutInterval:75];
     request.HTTPMethod = @"POST";
-    request.HTTPBody = body;
+    request.HTTPBody = requestBody;
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:@"application/json, text/plain" forHTTPHeaderField:@"Accept"];
 
@@ -411,14 +428,52 @@ static NSString *ExtractReply(id json, int depth) {
                     [self succeedWithReply:reply isSystem:isSystem];
                     return;
                 }
+
+                // {"success":true,"answer":null} gibi: yol doğru ama yanıt boş / sunucu hata bildirdi
+                NSString *serverError = nil;
+                BOOL emptyAnswer = NO;
+                if ([json isKindOfClass:[NSDictionary class]]) {
+                    NSDictionary *dict = (NSDictionary *)json;
+                    id success = dict[@"success"];
+                    if ([success isKindOfClass:[NSNumber class]] && ![success boolValue]) {
+                        id err = dict[@"error"] ?: dict[@"message"];
+                        serverError = [err isKindOfClass:[NSString class]] ? err : @"bilinmeyen hata";
+                    } else {
+                        for (NSString *key in @[@"answer", @"reply", @"response", @"result", @"message", @"text"]) {
+                            id value = dict[key];
+                            BOOL isNull = (value == [NSNull null]);
+                            BOOL isEmptyString = [value isKindOfClass:[NSString class]] && ![(NSString *)value length];
+                            if (isNull || isEmptyString) { emptyAnswer = YES; break; }
+                        }
+                    }
+                }
+
+                if (serverError || emptyAnswer) {
+                    if (emptyRetries < kAIMaxEmptyRetries) {
+                        // Soğuk başlangıç / geçici boş yanıt olabilir: kısa beklemeyle aynı yolu tekrar dene
+                        NSTimeInterval delay = 1.5 * (emptyRetries + 1);
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                            [self tryPaths:paths index:index body:body fallbackBody:fallbackBody
+                                  isSystem:isSystem detail:detail emptyRetries:emptyRetries + 1];
+                        });
+                        return;
+                    }
+                    self.lastErrorDetail = [detail stringByAppendingFormat:@" (%ld deneme)", (long)(emptyRetries + 1)];
+                    NSString *message = serverError
+                        ? [NSString stringWithFormat:@"OsHere Ai hata bildirdi: %@", serverError]
+                        : @"OsHere Ai şu an boş yanıt döndürdü. Birazdan tekrar dene.";
+                    [self failWithMessage:message isSystem:isSystem];
+                    return;
+                }
+
                 // Yanıt geldi ama metin çıkarılamadı: sıradaki yolu dene
-                [self tryPaths:paths index:index + 1 body:body isSystem:isSystem detail:detail];
+                [self tryPaths:paths index:index + 1 body:body fallbackBody:fallbackBody isSystem:isSystem detail:detail emptyRetries:0];
                 return;
             }
 
             // Yol yok / yöntem desteklenmiyor / şema uyuşmuyor: sıradakini dene
             if (status == 404 || status == 405 || status == 410 || status == 422) {
-                [self tryPaths:paths index:index + 1 body:body isSystem:isSystem detail:detail];
+                [self tryPaths:paths index:index + 1 body:body fallbackBody:fallbackBody isSystem:isSystem detail:detail emptyRetries:0];
                 return;
             }
 
