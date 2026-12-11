@@ -312,7 +312,9 @@ static NSString *ExtractReply(id json, int depth) {
     NSMutableArray<NSString *> *paths = [NSMutableArray array];
     NSString *working = [defaults stringForKey:@"aiWorkingPath"];
     if (working.length > 0) [paths addObject:working];
-    for (NSString *path in @[@"/chat", @"/api/chat", @"/ask", @"/api/ask", @"/message", @"/api/message",
+    for (NSString *path in @[@"/api/ai/request",       // ← Birincil yol
+                             @"/chat", @"/api/chat", @"/ask", @"/api/ask",
+                             @"/message", @"/api/message",
                              @"/generate", @"/api/generate", @"/"]) {
         if (![paths containsObject:path]) [paths addObject:path];
     }
