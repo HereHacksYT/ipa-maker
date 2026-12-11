@@ -26,7 +26,12 @@ OsmanBrowser_FILES = OsmanBrowser/main.m \
                      OsmanBrowser/SearchEngine.m \
                      OsmanBrowser/AppLock.m \
                      OsmanBrowser/DataReset.m \
-                     OsmanBrowser/MediaDownloaderViewController.m
+                     OsmanBrowser/MediaDownloaderViewController.m \
+                     OsmanBrowser/SpeedDialManager.m \
+                     OsmanBrowser/OsHereAI.m \
+                     OsmanBrowser/AILogoView.m \
+                     OsmanBrowser/AIFloatingView.m \
+                     OsmanBrowser/AIChatViewController.m
 
 # Info.plist ve ikonların olduğu klasör (ÇOK ÖNEMLİ):
 OsmanBrowser_RESOURCE_DIRS = OsmanBrowser/Resources
